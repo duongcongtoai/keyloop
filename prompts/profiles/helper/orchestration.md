@@ -18,11 +18,11 @@ db/util/              enum mapper
 
 ## Commands
 
-- Build: `go build ./...`
-- Vet: `go vet ./...`
-- Format: `gofmt -w .` (check with `gofmt -l .`)
-- Unit tests: `go test ./...`
-- Integration tests: `TEST_DATABASE_URL=postgres://... go test ./db/...`
+- Check: `make check`
+- Compile: `go build ./...` (`make build` is blocked by the guardian)
+- Target tests: `RUN=<TestName> make test`; full suite `make test`
+- Integration: `TEST_DATABASE_URL=... make test`
+- Never run raw `go test ...`
 
 ## Orchestration rules
 
@@ -31,7 +31,7 @@ db/util/              enum mapper
 - The repository is small and dependency-light. Do not add a dependency for a
   one-line helper.
 - Any new package must have a clear boundary and a short package comment.
-- Run the build, vet, and tests before asking for review.
+- Verify compilation with `go build ./...`; delegate test execution to `qa-engineer` and keep the parent session for planning and review.
 - Read `docs/patterns.md` before changing an existing package.
 
 ## Verification

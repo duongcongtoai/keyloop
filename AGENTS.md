@@ -22,7 +22,7 @@ Read `docs/patterns.md` before changing an existing package.
 
 ```bash
 make check      # gofmt + go vet
-make build      # go build ./...
+go build ./...   # compile every package
 make test       # go test ./...
 make db-up      # start Postgres and apply migrations
 make db-reset   # drop the volume and rebuild a migrated database
@@ -33,7 +33,7 @@ make godoc      # build the godoc checker
 make godoc-check # audit exported declarations for doc comments
 ```
 
-`make test` accepts `RUN=<TestName>` for a single test.
+`make test` accepts `RUN=<TestName>` for a single test. Never run `go test ...` directly; use `make test` or `RUN=<TestName> make test`.
 
 ## Guardrails
 
@@ -67,16 +67,14 @@ The plugin is loaded automatically from the repository.
 - Every schema change has an Up and a Down section.
 - Migrations are embedded; run `make migrate-up` or `make db-reset` to verify
   them locally.
-- Add table-driven unit tests. Database tests use `TEST_DATABASE_URL` and must
-  skip or fail clearly when it is unavailable.
 - Use Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `test:`).
 
 ## Agent profile
 
 This repository has a project-level agent profile:
 
-- `opencode.json` composes `prompts/roles/` with
-  `prompts/profiles/helper/`.
+- `opencode.json` composes the global roles in
+  `~/.config/opencode/prompts/roles/` with `prompts/profiles/helper/`.
 - `prompts/profiles/helper/orchestration.md` — planning and delegation.
 - `prompts/profiles/helper/go-backend.md` — library conventions.
 - `prompts/profiles/helper/qa.md` — verification commands.

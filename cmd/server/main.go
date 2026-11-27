@@ -9,10 +9,10 @@ import (
 	"syscall"
 	"time"
 
+	dbprovider "github.com/duongcongtoai/helper/db/gorm"
+	"github.com/duongcongtoai/helper/db/migrate"
 	"github.com/duongcongtoai/helper/log"
 	"github.com/duongcongtoai/helper/scheduler"
-	"github.com/duongcongtoai/helper/db/migrate"
-	dbprovider "github.com/duongcongtoai/helper/db/gorm"
 	"gorm.io/driver/postgres"
 	gormio "gorm.io/gorm"
 )

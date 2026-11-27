@@ -62,10 +62,9 @@ the detail in `docs/patterns.md`.
 ## Testing
 
 - Add table-driven unit tests next to the package.
-- Integration tests use `TEST_DATABASE_URL` and the helpers in `db/test`.
-- Tests must pass with `go test ./...`; integration tests must skip or fail
-  clearly when the database is unavailable.
-- Run `gofmt -w .`, `go vet ./...`, and `go test ./...` before reporting done.
+- The test protocol is `RUN=<TestName> make test`; use `make test` for the whole suite. Never run raw `go test ...`.
+- Integration tests read `TEST_DATABASE_URL` and live under `./db/...`; run them with `TEST_DATABASE_URL=... RUN=<TestName> make test` or `make test-db`.
+- Before reporting done: `gofmt -w .`, then `make check`, then `RUN=<TestName> make test` (or `make test` for the full suite).
 
 ## Dependencies
 

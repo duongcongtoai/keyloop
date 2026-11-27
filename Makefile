@@ -35,7 +35,7 @@ RUN ?= .
 
 test:
 	go clean -testcache
-	go test -p 1 ./... -vet=off -run '$(RUN)'
+	DATABASE_URL="$(DATABASE_URL)" go test -p 1 ./... -vet=off -run '$(RUN)'
 
 # Start Postgres, wait for its healthcheck, then apply every pending migration.
 db: db-up

@@ -37,12 +37,12 @@ import (
 
 ```bash
 make check
-make build
+go build ./...
 make test
 make godoc-check
 ```
 
-`make test` follows the standard `RUN=<TestName> make test` convention.
+Tests run through `make test`; use `RUN=<TestName> make test` for a single test.
 `make test-db` starts Postgres, applies migrations, and runs database tests.
 `make godoc` builds the godoc checker; `make godoc-check` audits exported
 declarations for doc comments.

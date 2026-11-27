@@ -35,10 +35,10 @@ type Store interface {
 	ListAppointments(ctx context.Context, filter AppointmentFilter) ([]Appointment, error)
 	// CancelAppointment cancels an appointment and its resource allocations.
 	CancelAppointment(ctx context.Context, id uuid.UUID) error
-	// FindEligibleTechnicians finds technicians matching eligibility and availability constraints.
-	FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, startTime, endTime time.Time) ([]uuid.UUID, error)
-	// FindEligibleServiceBays finds service bays matching eligibility and availability constraints.
-	FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, startTime, endTime time.Time) ([]uuid.UUID, error)
+	// FindEligibleTechnicians finds technicians matching eligibility and availability constraints within a dealership-local schedule window.
+	FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error)
+	// FindEligibleServiceBays finds service bays matching eligibility and availability constraints within a dealership-local schedule window.
+	FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error)
 	// CreateAppointmentWithAllocations creates an appointment and its resource allocations atomically.
 	CreateAppointmentWithAllocations(ctx context.Context, appt *Appointment, techID, bayID uuid.UUID) error
 }
@@ -210,17 +210,8 @@ func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 	})
 }
 
-// FindEligibleTechnicians finds technicians matching eligibility and availability constraints.
-func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, startTime, endTime time.Time) ([]uuid.UUID, error) {
-	weekday := int16(startTime.Weekday())
-	if weekday == 0 {
-		weekday = 7 // Sunday = 7 in our schema (Monday=1...Sunday=7)
-	}
-
-	timeStartOnly := startTime.Format("15:04:05")
-	timeEndOnly := endTime.Format("15:04:05")
-	dateOnly := startTime.Format("2006-01-02")
-
+// FindEligibleTechnicians finds technicians matching eligibility and availability constraints within a dealership-local schedule window.
+func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error) {
 	query := `
 		SELECT t.resource_id
 		FROM technicians t
@@ -253,14 +244,14 @@ func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, s
 		query,
 		dealershipID,
 		serviceTypeID,
-		dateOnly,
-		weekday,
-		timeStartOnly,
-		timeEndOnly,
-		endTime,
-		startTime,
-		startTime,
-		endTime,
+		w.Date,
+		w.Weekday,
+		w.StartClock,
+		w.EndClock,
+		w.End,
+		w.Start,
+		w.Start,
+		w.End,
 	).Scan(&techIDs).Error
 
 	if err != nil {
@@ -269,16 +260,8 @@ func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, s
 	return techIDs, nil
 }
 
-// FindEligibleServiceBays finds service bays matching eligibility and availability constraints.
-func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, startTime, endTime time.Time) ([]uuid.UUID, error) {
-	weekday := int16(startTime.Weekday())
-	if weekday == 0 {
-		weekday = 7
-	}
-
-	timeStartOnly := startTime.Format("15:04:05")
-	timeEndOnly := endTime.Format("15:04:05")
-
+// FindEligibleServiceBays finds service bays matching eligibility and availability constraints within a dealership-local schedule window.
+func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error) {
 	query := `
 		SELECT sb.resource_id
 		FROM service_bays sb
@@ -310,13 +293,13 @@ func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, s
 		query,
 		dealershipID,
 		serviceTypeID,
-		weekday,
-		timeStartOnly,
-		timeEndOnly,
-		endTime,
-		startTime,
-		startTime,
-		endTime,
+		w.Weekday,
+		w.StartClock,
+		w.EndClock,
+		w.End,
+		w.Start,
+		w.Start,
+		w.End,
 	).Scan(&bayIDs).Error
 
 	if err != nil {

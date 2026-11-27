@@ -50,22 +50,23 @@ func (s *Service) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 	duration := serviceType.DurationMinutes
 	endTime := req.StartTime.Add(time.Duration(duration) * time.Minute)
 
-	// 3. Check Dealership Operating Hours
+	// 3. Check Dealership Operating Hours & Build ScheduleWindow
 	operatingHours, err := s.store.GetDealershipOperatingHours(ctx, req.DealershipID)
 	if err != nil {
 		return nil, err
 	}
 
-	withinHours, err := IsWithinOperatingHours(dealership.Timezone, operatingHours, req.StartTime, endTime, duration)
+	w, err := NewScheduleWindow(dealership.Timezone, req.StartTime, endTime)
 	if err != nil {
-		return nil, fmt.Errorf("failed to evaluate operating hours: %w", err)
+		return nil, fmt.Errorf("failed to create schedule window: %w", err)
 	}
-	if !withinHours {
+
+	if !IsWithinOperatingHours(operatingHours, w) {
 		return nil, fmt.Errorf("%w: requested interval [%s, %s) is outside operating hours for dealership %s", ErrOutsideOperatingHours, req.StartTime, endTime, req.DealershipID)
 	}
 
 	// 4. Find eligible & available Technicians and ServiceBays
-	techs, err := s.store.FindEligibleTechnicians(ctx, req.DealershipID, req.ServiceTypeID, req.StartTime, endTime)
+	techs, err := s.store.FindEligibleTechnicians(ctx, req.DealershipID, req.ServiceTypeID, w)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +74,7 @@ func (s *Service) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 		return nil, fmt.Errorf("%w: no eligible technician found", ErrNoEligibleTechnician)
 	}
 
-	bays, err := s.store.FindEligibleServiceBays(ctx, req.DealershipID, req.ServiceTypeID, req.StartTime, endTime)
+	bays, err := s.store.FindEligibleServiceBays(ctx, req.DealershipID, req.ServiceTypeID, w)
 	if err != nil {
 		return nil, err
 	}
@@ -210,12 +211,12 @@ func (s *Service) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 		return nil, err
 	}
 
-	withinHours, err := IsWithinOperatingHours(dealership.Timezone, operatingHours, req.StartTime, endTime, duration)
+	w, err := NewScheduleWindow(dealership.Timezone, req.StartTime, endTime)
 	if err != nil {
-		return nil, fmt.Errorf("failed to evaluate operating hours: %w", err)
+		return nil, fmt.Errorf("failed to create schedule window: %w", err)
 	}
 
-	if !withinHours {
+	if !IsWithinOperatingHours(operatingHours, w) {
 		return &AvailabilityResponse{
 			Available:       false,
 			DealershipID:    req.DealershipID,
@@ -227,12 +228,12 @@ func (s *Service) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 		}, nil
 	}
 
-	techs, err := s.store.FindEligibleTechnicians(ctx, req.DealershipID, req.ServiceTypeID, req.StartTime, endTime)
+	techs, err := s.store.FindEligibleTechnicians(ctx, req.DealershipID, req.ServiceTypeID, w)
 	if err != nil {
 		return nil, err
 	}
 
-	bays, err := s.store.FindEligibleServiceBays(ctx, req.DealershipID, req.ServiceTypeID, req.StartTime, endTime)
+	bays, err := s.store.FindEligibleServiceBays(ctx, req.DealershipID, req.ServiceTypeID, w)
 	if err != nil {
 		return nil, err
 	}

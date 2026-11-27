@@ -32,7 +32,7 @@ var SeedCustomer2ID = uuid.MustParse("33333333-3333-3333-3333-333333333332")
 var SeedVehicle1ID = uuid.MustParse("44444444-4444-4444-4444-444444444441")
 
 // SeedVehicle2ID is the secondary test vehicle UUID.
-var SeedVehicle2ID = uuid.MustParse("44444444-4444-4444-4444-4444-444444444442")
+var SeedVehicle2ID = uuid.MustParse("44444444-4444-4444-4444-444444444442")
 
 // SeedTech1ID is the primary test technician UUID.
 var SeedTech1ID = uuid.MustParse("55555555-5555-5555-5555-555555555551")

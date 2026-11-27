@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -16,20 +16,44 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	gormio "gorm.io/gorm"
 
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
-	"github.com/duongcongtoai/helper/db/test"
+	"github.com/duongcongtoai/helper/db/migrate"
+	dbtest "github.com/duongcongtoai/helper/db/test"
 )
 
-func setupTestServer(t *testing.T) (*httptest.Server, dbprovider.Provider) {
+// setupTestServer initializes the database, applies migrations, seeds data, and sets up the test HTTP server.
+func setupTestServer(t *testing.T) (*httptest.Server, dbprovider.GormDB) {
 	ctx := context.Background()
-	provider, err := test.NewTestDB(ctx)
+
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		dsn = os.Getenv("DATABASE_URL")
+	}
+	if dsn == "" {
+		dsn = dbtest.GetDatabaseURL()
+	}
+
+	gormDB, err := gormio.Open(postgres.Open(dsn), &gormio.Config{
+		Logger: dbprovider.NewLogger(zerolog.Nop()),
+	})
 	require.NoError(t, err)
 
-	err = SeedData(ctx, provider)
+	sqlDB, err := gormDB.DB()
 	require.NoError(t, err)
 
-	svc := NewService(provider, zerolog.Nop())
+	err = migrate.Up(ctx, sqlDB)
+	require.NoError(t, err)
+
+	provider := dbprovider.New(gormDB)
+
+	err = SeedData(ctx, &provider)
+	require.NoError(t, err)
+
+	store := NewGormStore(&provider)
+	svc := NewService(store)
 	handler := NewHandler(svc, zerolog.Nop())
 
 	mux := http.NewServeMux()
@@ -43,6 +67,7 @@ func setupTestServer(t *testing.T) (*httptest.Server, dbprovider.Provider) {
 	return ts, provider
 }
 
+// TestHarnessScenarios runs the integration scenario test suite for the scheduler service.
 func TestHarnessScenarios(t *testing.T) {
 	ts, _ := setupTestServer(t)
 	client := ts.Client()
@@ -78,8 +103,8 @@ func TestHarnessScenarios(t *testing.T) {
 		assert.NotEmpty(t, serviceTypes)
 	})
 
-	// Compute a valid future slot (e.g. next Tuesday at 10:00 AM UTC)
-	futureTime := getNextWeekdayAtHour(time.Now().UTC(), time.Tuesday, 10)
+	// Compute a valid future slot (e.g. next Tuesday at 10:00 AM Berlin time)
+	futureTime := getNextWeekdayAtHour(time.Now(), time.Tuesday, 10)
 	startTimeStr := futureTime.Format(time.RFC3339)
 
 	t.Run("Scenario 3: Real-time availability check", func(t *testing.T) {
@@ -93,8 +118,8 @@ func TestHarnessScenarios(t *testing.T) {
 		var availResp AvailabilityResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&availResp))
 		assert.True(t, availResp.Available)
-		assert.NotEmpty(t, availResp.TechnicianID)
-		assert.NotEmpty(t, availResp.ServiceBayID)
+		assert.NotEmpty(t, availResp.CandidateTechnicians)
+		assert.NotEmpty(t, availResp.CandidateServiceBays)
 	})
 
 	var createdAppointmentID string
@@ -115,13 +140,13 @@ func TestHarnessScenarios(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusCreated, resp.StatusCode)
 
-		var appt Appointment
+		var appt AppointmentResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&appt))
 		assert.NotEqual(t, uuid.Nil, appt.ID)
 		assert.Equal(t, SeedCustomerID, appt.CustomerID)
 		assert.Equal(t, SeedVehicle1ID, appt.VehicleID)
-		assert.NotEqual(t, uuid.Nil, appt.TechnicianID)
-		assert.NotEqual(t, uuid.Nil, appt.ServiceBayID)
+		assert.NotEqual(t, uuid.Nil, appt.Resources.TechnicianID)
+		assert.NotEqual(t, uuid.Nil, appt.Resources.ServiceBayID)
 		assert.Equal(t, "CONFIRMED", appt.Status)
 
 		createdAppointmentID = appt.ID.String()
@@ -135,7 +160,7 @@ func TestHarnessScenarios(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 
-		var appt Appointment
+		var appt AppointmentResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&appt))
 		assert.Equal(t, createdAppointmentID, appt.ID.String())
 
@@ -151,7 +176,7 @@ func TestHarnessScenarios(t *testing.T) {
 
 	t.Run("Scenario 6: Double-booking conflict prevention", func(t *testing.T) {
 		// Book another future slot to test concurrent booking on exact same slot
-		conflictTime := getNextWeekdayAtHour(time.Now().UTC(), time.Wednesday, 11)
+		conflictTime := getNextWeekdayAtHour(time.Now(), time.Wednesday, 11)
 
 		reqBody := CreateAppointmentRequest{
 			DealershipID:  SeedDealershipID,
@@ -160,7 +185,7 @@ func TestHarnessScenarios(t *testing.T) {
 			ServiceTypeID: SeedServiceTypeOilChangeID,
 			StartTime:     conflictTime,
 		}
-		bodyBytes, err := json.Marshal(reqBody)
+		_, err := json.Marshal(reqBody)
 		require.NoError(t, err)
 
 		var wg sync.WaitGroup
@@ -171,7 +196,6 @@ func TestHarnessScenarios(t *testing.T) {
 			wg.Add(1)
 			go func(idx int) {
 				defer wg.Done()
-				// Use a fresh client or new request reader
 				reqBytes, _ := json.Marshal(reqBody)
 				resp, err := http.Post(baseURL+"/appointments", "application/json", bytes.NewReader(reqBytes))
 				if err != nil {
@@ -185,7 +209,6 @@ func TestHarnessScenarios(t *testing.T) {
 		}
 		wg.Wait()
 
-		// Exactly one should succeed with 201, one should fail with 409 Conflict (or 409 / conflict error)
 		successCount := 0
 		conflictCount := 0
 		for _, code := range statusCodes {
@@ -201,7 +224,7 @@ func TestHarnessScenarios(t *testing.T) {
 
 	t.Run("Scenario 7: Business rule enforcement", func(t *testing.T) {
 		// Mismatch: Vehicle2 belongs to Customer2, but we pass CustomerID (SeedCustomerID)
-		futureTimeMismatch := getNextWeekdayAtHour(time.Now().UTC(), time.Thursday, 14)
+		futureTimeMismatch := getNextWeekdayAtHour(time.Now(), time.Thursday, 14)
 		reqBodyMismatch := CreateAppointmentRequest{
 			DealershipID:  SeedDealershipID,
 			CustomerID:    SeedCustomerID,
@@ -215,9 +238,8 @@ func TestHarnessScenarios(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 
-		// Outside operating hours: Sunday at 02:00 AM (operating hours are Mon-Fri or Sat/Sun closed/restricted)
-		// Let's find next Sunday
-		sundayTime := getNextWeekdayAtHour(time.Now().UTC(), time.Sunday, 2)
+		// Outside operating hours: Sunday at 02:00 AM
+		sundayTime := getNextWeekdayAtHour(time.Now(), time.Sunday, 2)
 		reqBodyOutside := CreateAppointmentRequest{
 			DealershipID:  SeedDealershipID,
 			CustomerID:    SeedCustomerID,
@@ -261,11 +283,17 @@ func TestHarnessScenarios(t *testing.T) {
 	})
 }
 
+// getNextWeekdayAtHour returns the next occurrence of targetWeekday at the given hour in Europe/Berlin timezone.
 func getNextWeekdayAtHour(now time.Time, targetWeekday time.Weekday, hour int) time.Time {
-	daysToAdd := (int(targetWeekday) - int(now.Weekday()) + 7) % 7
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		loc = time.UTC
+	}
+	localNow := now.In(loc)
+	daysToAdd := (int(targetWeekday) - int(localNow.Weekday()) + 7) % 7
 	if daysToAdd == 0 {
 		daysToAdd = 7
 	}
-	t := now.AddDate(0, 0, daysToAdd)
-	return time.Date(t.Year(), t.Month(), t.Day(), hour, 0, 0, 0, time.UTC)
+	targetDate := localNow.AddDate(0, 0, daysToAdd)
+	return time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), hour, 0, 0, 0, loc)
 }

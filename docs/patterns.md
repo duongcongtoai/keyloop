@@ -217,9 +217,8 @@ metrics. Keep the namespace and label names stable: dashboards depend on them.
 
 ```bash
 gofmt -l .
-go vet ./...
-go build ./...
-go test ./...
+make check
+RUN=<TestName> make test   # or make test for the full suite
 ```
 
 ## 9. Dependencies
@@ -251,9 +250,9 @@ go test ./...
 Before opening a change:
 
 - [ ] `gofmt -l .` prints nothing.
-- [ ] `go vet ./...` passes.
+- [ ] `make check` passes.
 - [ ] `go build ./...` passes.
-- [ ] `go test ./...` passes.
+- [ ] `RUN=<TestName> make test` (or `make test`) passes.
 - [ ] No company-internal imports.
 - [ ] New exported API has a doc comment and a test.
 - [ ] Metric names and queue columns are unchanged, or the change is documented
