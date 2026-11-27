@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "principle-engineer",
+  "agents": {
+    "principle-engineer": {
+      "system": "{file:./prompts/roles/principle-engineer.md}\n\n{file:./prompts/profiles/helper/orchestration.md}"
+    },
+    "senior-engineer": {
+      "system": "{file:./prompts/roles/senior-engineer.md}\n\n{file:./prompts/profiles/helper/go-backend.md}"
+    },
+    "qa-engineer": {
+      "system": "{file:./prompts/roles/qa-engineer.md}\n\n{file:./prompts/profiles/helper/qa.md}"
+    }
+  }
+}

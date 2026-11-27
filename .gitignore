@@ -1,0 +1,5 @@
+node_modules/
+.opencode/plugin/guardrails/node_modules/
+bin/
+*.test
+.opencode/plugin/guardrails/godocchecker/godocchecker

@@ -1,0 +1,107 @@
+# helper
+
+Personal Go helper library containing three packages:
+
+- `log/` — `zerolog` console logger.
+- `metrics/` — Prometheus registration helpers, metric-name validation,
+  canary metrics, and a gRPC message-size interceptor.
+- `db/` — GORM provider, connection-pool metrics, a Postgres-backed work
+  queue, queue metrics, test helpers, and an enum mapper.
+
+## Excluded on purpose
+
+- `db/gorm/geo` depended on proprietary API types.
+- `db/util/iam` was IAM-specific.
+- `db/queue/goose-queue-cli` was a project-specific CLI.
+- The original enum mapper error type was replaced with `fmt.Errorf`.
+
+## Notes
+
+- The queue metric namespace is `helper_queue`.
+- The canary metric namespace is `helper_canary`.
+- `db/test.GetDatabaseURL` reads `TEST_DATABASE_URL` instead of hardcoding a CI
+  Postgres host.
+- Integration tests that require Postgres were not copied.
+
+## Use
+
+```go
+import (
+    "github.com/duongcongtoai/helper/log"
+    "github.com/duongcongtoai/helper/metrics"
+    "github.com/duongcongtoai/helper/db/gorm"
+)
+```
+
+## Development
+
+```bash
+make check
+make build
+make test
+make godoc-check
+```
+
+`make test` follows the standard `RUN=<TestName> make test` convention.
+`make test-db` starts Postgres, applies migrations, and runs database tests.
+`make godoc` builds the godoc checker; `make godoc-check` audits exported
+declarations for doc comments.
+
+See `AGENTS.md` for the repository guide and `docs/patterns.md` for the coding
+patterns.
+
+## Migrations
+
+SQL migrations live in `db/migrations/` and use Goose annotations:
+
+```sql
+-- +goose Up
+CREATE TABLE ...
+
+-- +goose Down
+DROP TABLE ...
+```
+
+- `db/migrations/embed.go` embeds the SQL files into the binary.
+- `db/migrate/` wraps Goose (`Up`, `Down`, `Status`, `Version`).
+- `cmd/migrate/` is the CLI used by the Makefile.
+- An application can call `migrate.Up(ctx, db)` during startup for automatic
+  migration.
+
+Commands:
+
+```bash
+make db-up            # start Postgres and apply every pending migration
+make db-down          # stop Postgres
+make db-reset         # drop the volume and rebuild a migrated database
+make migrate-up       # apply pending migrations
+make migrate-down     # roll back STEPS migrations (default 1)
+make migrate-status   # applied and pending migrations
+make migrate-version  # current version
+make migrate-new name=create_appointments
+make test-db          # start Postgres, migrate, and run database tests
+```
+
+The development database listens on `localhost:55432` and uses database
+`keyloop`. Override with `DB_PORT` or `DATABASE_URL`.
+
+## Guardrails
+
+`.opencode/plugin/guardrails` is a demonstration project plugin:
+
+- blocks destructive git commands for the implementation agent
+- blocks bare `make` and `make all`
+- blocks repeated identical tool calls
+- blocks re-running the same test without a source change, and after repeated
+  failures
+- requires newly added declarations to have a godoc comment, and re-prompts the
+  implementation agent when they do not
+
+It loads automatically when the repository is opened in OpenCode. No global
+configuration is required.
+
+
+## Licensing
+
+This is a personal extraction. Review the original modules' licensing terms
+before publishing or redistributing.
