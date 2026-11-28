@@ -5,6 +5,8 @@ Standalone Go helper module: `github.com/duongcongtoai/helper`.
 Read `docs/patterns.md` before changing an existing package. It is the source
 for layout, conventions, and invariants; this file only routes to it.
 
+Known issues and standing decisions: `docs/known-issues.md`.
+
 ## Layout
 
 See `docs/patterns.md` §1.
@@ -17,15 +19,19 @@ ones. Never run `go test ...` directly; use `make test` or
 
 ## HTTP API specification
 
-The API is generated code-first with Huma v2. Read
+The API will be generated code-first with Huma v2. Read
 `docs/api-spec-plan.md` before adding or changing a route.
 
-- Input/output types live in `scheduler/httpapi`.
+Status: planned, not yet implemented — see `docs/api-spec-plan.md`.
+
+- Route registration and Huma configuration will live in `scheduler/huma.go` in
+  the root `scheduler` package; request/response types stay in
+  `scheduler/service`.
 - Huma serves `/openapi.json`, `/openapi.yaml`, `/openapi-3.0.json`,
   `/openapi-3.0.yaml`, `/docs`, and `/schemas/{name}`.
-- `api/openapi.json` is generated; never edit it by hand.
+- `openapi/openapi.json` is generated; never edit it by hand.
 - After changing a route, DTO, query parameter, or status code, run
-  `make openapi` and commit `api/openapi.json`.
+  `make openapi` and commit `openapi/openapi.json`.
 - Run `make openapi-check` before handing work back.
 
 ## Guardrails
