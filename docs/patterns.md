@@ -193,7 +193,7 @@ writes.
   `TEST_DATABASE_URL`.
 - A database test must skip or fail clearly when the URL is unavailable; never
   silently pass.
-- Coverage is produced by `make cover`: `make test` writes `make_test.out`, and the
+- Coverage is produced by `make cover`: `make test` writes `cover-basic.out`, and the
   harness writes `cover-harness.out` from the server it manages. That server is
   built with `go build -cover`, so its counters land in a `GOCOVERDIR` directory
   which `go tool covdata textfmt` turns into a text profile.

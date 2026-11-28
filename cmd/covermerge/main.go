@@ -11,7 +11,7 @@
 // cover` cannot merge text profiles, so this command does the text merge with
 // the standard library alone. `make cover` runs it:
 //
-//	go run ./cmd/covermerge -o cover-combined.out make_test.out cover-harness.out
+//	go run ./cmd/covermerge -o cover-combined.out cover-basic.out cover-harness.out
 //
 // Every input must declare a `mode:` header and all inputs must agree on that
 // mode. Blocks are keyed by file and source range: mode set keeps the maximum

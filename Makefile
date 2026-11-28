@@ -13,6 +13,7 @@ STEPS ?= 1
 # server the harness builds with `-cover`, COVER_COMBINED from merging the two.
 COVER_HARNESS ?= cover-harness.out
 COVER_COMBINED ?= cover-combined.out
+COVER_BASIC_TEST ?= cover-basic.out
 
 .PHONY: all build lint test test-db clean \
 	db db-up db-down db-reset migrate-up migrate-down migrate-status migrate-version migrate-new help \
@@ -33,7 +34,7 @@ RUN ?= .
 
 test:
 	go clean -testcache
-	DATABASE_URL="$(DATABASE_URL)" go test -p 1 ./... -vet=off -run '$(RUN)' -coverprofile make_test.out
+	DATABASE_URL="$(DATABASE_URL)" go test -p 1 ./... -vet=off -run '$(RUN)' -coverpkg=./scheduler/... -coverprofile $(COVER_BASIC_TEST)
 
 # Start Postgres, wait for its healthcheck, then apply every pending migration.
 db: db-up
@@ -91,13 +92,13 @@ seed: db-up  ## apply migrations and seed the development data
 harness: db-up seed  ## build, start, run the eight scenarios, and stop the server
 	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/harness
 
-# Coverage is measured twice and merged once: `make test` writes make_test.out, the
+# Coverage is measured twice and merged once: `make test` writes $(COVER_BASIC), the
 # harness writes $(COVER_HARNESS) from the instrumented server it manages, and
 # cmd/covermerge folds the two text profiles into $(COVER_COMBINED).
 cover: db-up seed  ## run the tests and the harness, and merge their coverage
 	@$(MAKE) test
 	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/harness -coverprofile $(COVER_HARNESS)
-	@go run ./cmd/covermerge -o $(COVER_COMBINED) make_test.out $(COVER_HARNESS)
+	@go run ./cmd/covermerge -o $(COVER_COMBINED) $(COVER_BASIC) $(COVER_HARNESS)
 	@go tool cover -func=$(COVER_COMBINED) | tail -1
 
 openapi:  ## regenerate the OpenAPI document

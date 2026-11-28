@@ -3,5 +3,4 @@ node_modules/
 bin/
 *.test
 .opencode/plugin/guardrails/godocchecker/godocchecker
-# coverage profiles: make_test.out, cover-harness.out, cover-combined.out
 *.out
