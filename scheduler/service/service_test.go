@@ -52,7 +52,7 @@ type fakeStore struct {
 	// getAppointment backs GetAppointment.
 	getAppointment func(ctx context.Context, id uuid.UUID) (*model.Appointment, []model.ResourceAllocation, error)
 	// listAppointmentsWithAllocations backs ListAppointmentsWithAllocations.
-	listAppointmentsWithAllocations func(ctx context.Context, filter AppointmentFilter) ([]model.Appointment, []model.ResourceAllocation, error)
+	listAppointmentsWithAllocations func(ctx context.Context, filter model.AppointmentFilter) ([]model.Appointment, []model.ResourceAllocation, error)
 	// cancelAppointment backs CancelAppointment.
 	cancelAppointment func(ctx context.Context, id uuid.UUID) error
 	// findEligibleTechnicians backs FindEligibleTechnicians; the Booking
@@ -160,7 +160,7 @@ func (f *fakeStore) GetAppointment(ctx context.Context, id uuid.UUID) (*model.Ap
 
 // ListAppointmentsWithAllocations calls the configured
 // listAppointmentsWithAllocations function.
-func (f *fakeStore) ListAppointmentsWithAllocations(ctx context.Context, filter AppointmentFilter) ([]model.Appointment, []model.ResourceAllocation, error) {
+func (f *fakeStore) ListAppointmentsWithAllocations(ctx context.Context, filter model.AppointmentFilter) ([]model.Appointment, []model.ResourceAllocation, error) {
 	f.record("ListAppointmentsWithAllocations")
 	if f.listAppointmentsWithAllocations == nil {
 		panic("fakeStore.ListAppointmentsWithAllocations not configured")

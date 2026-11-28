@@ -62,7 +62,7 @@ const storeFixtureDealershipName = "Keyloop Store Test Dealership"
 // delete or collide with each other's fixture rows.
 var storeFixtureNonce = uuid.New()
 
-// storeFixture is a GormStore bound to the test database, plus the private
+// storeFixture is a model.GormStore bound to the test database, plus the private
 // dealership that isolates one case's rows from everything else.
 type storeFixture struct {
 	// t is the test the fixtures belong to; helpers report through it.
@@ -72,7 +72,7 @@ type storeFixture struct {
 	// provider hands out the GORM session used for fixture writes and assertions.
 	provider *dbprovider.GormDB
 	// store is the system under test.
-	store *GormStore
+	store *model.GormStore
 	// dealershipID is the private dealership holding the fixture rows.
 	dealershipID uuid.UUID
 	// window is the dealership-local schedule window under test: 10:00-11:00 on
@@ -142,7 +142,7 @@ func newStoreFixture(t *testing.T) *storeFixture {
 	f := &storeFixture{
 		t:      t,
 		ctx:    ctx,
-		store:  NewGormStore(&provider),
+		store:  model.NewGormStore(&provider),
 		window: fixtureWindow(t),
 		// One dealership per case, keyed by the case name and a per-run nonce: a
 		// case never inherits another case's candidates, and an interrupted run

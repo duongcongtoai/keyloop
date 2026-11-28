@@ -680,12 +680,12 @@ func TestBookingGetAppointment(t *testing.T) {
 // ListAppointments; the mapping is covered by the response mappers' tests.
 func TestBookingListAppointments(t *testing.T) {
 	store := &fakeStore{
-		listAppointmentsWithAllocations: func(ctx context.Context, filter AppointmentFilter) ([]model.Appointment, []model.ResourceAllocation, error) {
+		listAppointmentsWithAllocations: func(ctx context.Context, filter model.AppointmentFilter) ([]model.Appointment, []model.ResourceAllocation, error) {
 			return nil, nil, errStore
 		},
 	}
 
-	resp, err := NewBooking(store).ListAppointments(context.Background(), AppointmentFilter{})
+	resp, err := NewBooking(store).ListAppointments(context.Background(), model.AppointmentFilter{})
 
 	assert.Nil(t, resp)
 	assert.ErrorIs(t, err, errStore)

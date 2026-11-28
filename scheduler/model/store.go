@@ -1,4 +1,4 @@
-package scheduler
+package model
 
 import (
 	"context"
@@ -7,17 +7,14 @@ import (
 	"time"
 
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
-	"github.com/duongcongtoai/helper/scheduler/model"
-	"github.com/duongcongtoai/helper/scheduler/service"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
-// _ is a compile-time assertion that GormStore implements service.Store.
-var _ service.Store = (*GormStore)(nil)
-
-// GormStore implements service.Store using GORM.
+// GormStore is the GORM-backed repository for the scheduling domain. It
+// satisfies the service.Store port structurally; the compile-time assertion
+// lives in the composition root, because model must not import service.
 type GormStore struct {
 	// provider resolves the session for each call, so a store used inside a
 	// transaction follows the transaction carried by the context.
@@ -35,12 +32,12 @@ func (s *GormStore) db(ctx context.Context) *gorm.DB {
 }
 
 // GetDealership retrieves dealership details by ID.
-func (s *GormStore) GetDealership(ctx context.Context, id uuid.UUID) (*model.Dealership, error) {
-	var dealership model.Dealership
+func (s *GormStore) GetDealership(ctx context.Context, id uuid.UUID) (*Dealership, error) {
+	var dealership Dealership
 	err := s.db(ctx).First(&dealership, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("dealership %s: %w", id, model.ErrNotFound)
+			return nil, fmt.Errorf("dealership %s: %w", id, ErrNotFound)
 		}
 		return nil, fmt.Errorf("failed to get dealership: %w", err)
 	}
@@ -48,12 +45,12 @@ func (s *GormStore) GetDealership(ctx context.Context, id uuid.UUID) (*model.Dea
 }
 
 // GetServiceType retrieves service type details by ID.
-func (s *GormStore) GetServiceType(ctx context.Context, id uuid.UUID) (*model.ServiceType, error) {
-	var serviceType model.ServiceType
+func (s *GormStore) GetServiceType(ctx context.Context, id uuid.UUID) (*ServiceType, error) {
+	var serviceType ServiceType
 	err := s.db(ctx).First(&serviceType, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("service type %s: %w", id, model.ErrNotFound)
+			return nil, fmt.Errorf("service type %s: %w", id, ErrNotFound)
 		}
 		return nil, fmt.Errorf("failed to get service type: %w", err)
 	}
@@ -61,12 +58,12 @@ func (s *GormStore) GetServiceType(ctx context.Context, id uuid.UUID) (*model.Se
 }
 
 // GetCustomer retrieves customer details by ID.
-func (s *GormStore) GetCustomer(ctx context.Context, id uuid.UUID) (*model.Customer, error) {
-	var customer model.Customer
+func (s *GormStore) GetCustomer(ctx context.Context, id uuid.UUID) (*Customer, error) {
+	var customer Customer
 	err := s.db(ctx).First(&customer, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("customer %s: %w", id, model.ErrNotFound)
+			return nil, fmt.Errorf("customer %s: %w", id, ErrNotFound)
 		}
 		return nil, fmt.Errorf("failed to get customer: %w", err)
 	}
@@ -74,12 +71,12 @@ func (s *GormStore) GetCustomer(ctx context.Context, id uuid.UUID) (*model.Custo
 }
 
 // GetVehicle retrieves vehicle details by ID.
-func (s *GormStore) GetVehicle(ctx context.Context, id uuid.UUID) (*model.Vehicle, error) {
-	var vehicle model.Vehicle
+func (s *GormStore) GetVehicle(ctx context.Context, id uuid.UUID) (*Vehicle, error) {
+	var vehicle Vehicle
 	err := s.db(ctx).First(&vehicle, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("vehicle %s: %w", id, model.ErrNotFound)
+			return nil, fmt.Errorf("vehicle %s: %w", id, ErrNotFound)
 		}
 		return nil, fmt.Errorf("failed to get vehicle: %w", err)
 	}
@@ -87,8 +84,8 @@ func (s *GormStore) GetVehicle(ctx context.Context, id uuid.UUID) (*model.Vehicl
 }
 
 // ListOperatingHours lists operating hours for a dealership.
-func (s *GormStore) ListOperatingHours(ctx context.Context, dealershipID uuid.UUID) ([]model.DealershipOperatingHours, error) {
-	var hours []model.DealershipOperatingHours
+func (s *GormStore) ListOperatingHours(ctx context.Context, dealershipID uuid.UUID) ([]DealershipOperatingHours, error) {
+	var hours []DealershipOperatingHours
 	err := s.db(ctx).Where("dealership_id = ?", dealershipID).Find(&hours).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to list operating hours: %w", err)
@@ -97,8 +94,8 @@ func (s *GormStore) ListOperatingHours(ctx context.Context, dealershipID uuid.UU
 }
 
 // ListDealerships lists available dealerships.
-func (s *GormStore) ListDealerships(ctx context.Context) ([]model.Dealership, error) {
-	var dealerships []model.Dealership
+func (s *GormStore) ListDealerships(ctx context.Context) ([]Dealership, error) {
+	var dealerships []Dealership
 	err := s.db(ctx).Find(&dealerships).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to list dealerships: %w", err)
@@ -107,8 +104,8 @@ func (s *GormStore) ListDealerships(ctx context.Context) ([]model.Dealership, er
 }
 
 // ListServiceTypes lists available service types.
-func (s *GormStore) ListServiceTypes(ctx context.Context) ([]model.ServiceType, error) {
-	var serviceTypes []model.ServiceType
+func (s *GormStore) ListServiceTypes(ctx context.Context) ([]ServiceType, error) {
+	var serviceTypes []ServiceType
 	err := s.db(ctx).Find(&serviceTypes).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to list service types: %w", err)
@@ -117,17 +114,17 @@ func (s *GormStore) ListServiceTypes(ctx context.Context) ([]model.ServiceType, 
 }
 
 // GetAppointment retrieves an appointment and its resource allocations by ID.
-func (s *GormStore) GetAppointment(ctx context.Context, id uuid.UUID) (*model.Appointment, []model.ResourceAllocation, error) {
-	var appt model.Appointment
+func (s *GormStore) GetAppointment(ctx context.Context, id uuid.UUID) (*Appointment, []ResourceAllocation, error) {
+	var appt Appointment
 	err := s.db(ctx).First(&appt, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil, fmt.Errorf("appointment %s: %w", id, model.ErrNotFound)
+			return nil, nil, fmt.Errorf("appointment %s: %w", id, ErrNotFound)
 		}
 		return nil, nil, fmt.Errorf("failed to get appointment: %w", err)
 	}
 
-	var allocations []model.ResourceAllocation
+	var allocations []ResourceAllocation
 	err = s.db(ctx).Table("resource_allocations").
 		Select("resource_allocations.*, resources.resource_type").
 		Joins("JOIN resources ON resources.id = resource_allocations.resource_id").
@@ -141,8 +138,8 @@ func (s *GormStore) GetAppointment(ctx context.Context, id uuid.UUID) (*model.Ap
 }
 
 // ListAppointmentsWithAllocations lists appointments and their resource allocations based on filter criteria.
-func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter service.AppointmentFilter) ([]model.Appointment, []model.ResourceAllocation, error) {
-	query := s.db(ctx).Model(&model.Appointment{})
+func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter AppointmentFilter) ([]Appointment, []ResourceAllocation, error) {
+	query := s.db(ctx).Model(&Appointment{})
 	if filter.CustomerID != nil {
 		query = query.Where("customer_id = ?", *filter.CustomerID)
 	}
@@ -153,14 +150,14 @@ func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter 
 		query = query.Where("status = ?", filter.Status)
 	}
 
-	var appointments []model.Appointment
+	var appointments []Appointment
 	err := query.Find(&appointments).Error
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list appointments: %w", err)
 	}
 
 	if len(appointments) == 0 {
-		return []model.Appointment{}, []model.ResourceAllocation{}, nil
+		return []Appointment{}, []ResourceAllocation{}, nil
 	}
 
 	var apptIDs []uuid.UUID
@@ -168,7 +165,7 @@ func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter 
 		apptIDs = append(apptIDs, appt.ID)
 	}
 
-	var allocations []model.ResourceAllocation
+	var allocations []ResourceAllocation
 	err = s.db(ctx).Table("resource_allocations").
 		Select("resource_allocations.*, resources.resource_type").
 		Joins("JOIN resources ON resources.id = resource_allocations.resource_id").
@@ -183,7 +180,7 @@ func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter 
 
 // CancelAppointment cancels an appointment and its resource allocations in a
 // transaction. It is idempotent: cancelling an already-cancelled appointment
-// succeeds, so only an unknown id reports model.ErrNotFound.
+// succeeds, so only an unknown id reports ErrNotFound.
 func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 	return s.provider.Transaction(ctx, func(txCtx context.Context) error {
 		db := s.db(txCtx)
@@ -191,15 +188,15 @@ func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 		// No "status != 'CANCELLED'": PostgreSQL counts a row as affected even
 		// when the assigned value equals the stored one, so a repeat cancel still
 		// reports one affected row and stays distinguishable from an unknown id.
-		result := db.Model(&model.Appointment{}).Where("id = ?", id).Update("status", "CANCELLED")
+		result := db.Model(&Appointment{}).Where("id = ?", id).Update("status", "CANCELLED")
 		if result.Error != nil {
 			return fmt.Errorf("failed to cancel appointment: %w", result.Error)
 		}
 		if result.RowsAffected == 0 {
-			return fmt.Errorf("appointment %s: %w", id, model.ErrNotFound)
+			return fmt.Errorf("appointment %s: %w", id, ErrNotFound)
 		}
 
-		err := db.Model(&model.ResourceAllocation{}).Where("appointment_id = ?", id).Update("status", "CANCELLED").Error
+		err := db.Model(&ResourceAllocation{}).Where("appointment_id = ?", id).Update("status", "CANCELLED").Error
 		if err != nil {
 			return fmt.Errorf("failed to cancel resource allocations: %w", err)
 		}
@@ -214,7 +211,7 @@ func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 // when a resource_unavailability row (technician leave, sickness) overlaps it.
 // The unavailability window is half-open against the absolute window bounds: a
 // record ending exactly at w.Start or starting exactly at w.End does not block.
-func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
+func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error) {
 	query := `
 		SELECT DISTINCT t.resource_id
 		FROM technicians t
@@ -271,7 +268,7 @@ func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, s
 // resource_unavailability row (maintenance, blocked lift) overlaps it. The
 // unavailability window is half-open against the absolute window bounds: a
 // record ending exactly at w.Start or starting exactly at w.End does not block.
-func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
+func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error) {
 	query := `
 		SELECT DISTINCT sb.resource_id
 		FROM service_bays sb
@@ -334,9 +331,9 @@ const exclusionViolationSQLSTATE = "23P01"
 //
 // A losing concurrent booking surfaces as an exclusion-constraint violation
 // (SQLSTATE 23P01) from no_overlapping_resource_allocations. That is an expected
-// business outcome, so it is mapped to model.ErrConflict and every caller sees a
+// business outcome, so it is mapped to ErrConflict and every caller sees a
 // 409 instead of a 500. Any other database error keeps its raw cause.
-func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID) error {
+func (s *GormStore) CreateAppointment(ctx context.Context, appt Appointment, techID, bayID uuid.UUID) error {
 	timeRange := fmt.Sprintf("[%s,%s)", appt.StartTime.UTC().Format(time.RFC3339Nano), appt.EndTime.UTC().Format(time.RFC3339Nano))
 	return s.provider.Transaction(ctx, func(txCtx context.Context) error {
 		db := s.db(txCtx)
@@ -345,7 +342,7 @@ func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointmen
 			return fmt.Errorf("failed to create appointment record: %w", err)
 		}
 
-		allocTech := model.ResourceAllocation{
+		allocTech := ResourceAllocation{
 			ID:            uuid.New(),
 			AppointmentID: appt.ID,
 			ResourceID:    techID,
@@ -355,12 +352,12 @@ func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointmen
 		if err := db.Create(&allocTech).Error; err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == exclusionViolationSQLSTATE {
-				return fmt.Errorf("resource allocation conflict: %w", model.ErrConflict)
+				return fmt.Errorf("resource allocation conflict: %w", ErrConflict)
 			}
 			return fmt.Errorf("failed to allocate technician resource: %w", err)
 		}
 
-		allocBay := model.ResourceAllocation{
+		allocBay := ResourceAllocation{
 			ID:            uuid.New(),
 			AppointmentID: appt.ID,
 			ResourceID:    bayID,
@@ -370,7 +367,7 @@ func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointmen
 		if err := db.Create(&allocBay).Error; err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == exclusionViolationSQLSTATE {
-				return fmt.Errorf("resource allocation conflict: %w", model.ErrConflict)
+				return fmt.Errorf("resource allocation conflict: %w", ErrConflict)
 			}
 			return fmt.Errorf("failed to allocate service bay resource: %w", err)
 		}

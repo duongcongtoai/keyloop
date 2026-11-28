@@ -62,7 +62,7 @@ func setupTestServer(t *testing.T) (*httptest.Server, dbprovider.GormDB) {
 	err = seed.SeedData(ctx, &provider)
 	require.NoError(t, err)
 
-	store := NewGormStore(&provider)
+	store := model.NewGormStore(&provider)
 	svc := service.NewBooking(store)
 
 	mux := NewMux(svc, zerolog.Nop())

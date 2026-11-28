@@ -12,10 +12,11 @@ Personal Go helper library with three reusable areas and one example service:
 
 ## Scheduler
 
-- `scheduler/model/` — entities, `ClockTime`, schedule rules; no json tags.
+- `scheduler/model/` — entities, `ClockTime`, schedule rules, and the GORM
+  repository; no json tags.
 - `scheduler/service/` — booking orchestration, request/response types, `Store`
   port.
-- `scheduler/` — composition root: `GormStore`, HTTP handler.
+- `scheduler/` — composition root: HTTP handler, `Store` port assertions.
 - `internal/seed/` — the fixed seed identifiers and `SeedData`, used by `cmd/seed`,
   the harness, and the tests.
 
@@ -85,3 +86,10 @@ make test-db          # start Postgres, migrate, and run database tests
 
 The development database listens on `localhost:55432` and uses database
 `keyloop`. Override with `DB_PORT` or `DATABASE_URL`.
+
+# Agent profile
+
+See `prompts/README.md`. Roles come from the global config in
+`~/.config/opencode/prompts/roles/` and `prompts/profiles/helper/` holds this
+repository's profile. Use `principle-engineer` for planning and delegation,
+`senior-engineer` for implementation, and `qa-engineer` for verification.

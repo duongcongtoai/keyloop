@@ -34,14 +34,3 @@ type CheckAvailabilityRequest struct {
 	// StartTime is the desired start time.
 	StartTime time.Time `json:"startTime"`
 }
-
-// AppointmentFilter selects appointments for a list operation. A nil pointer
-// or an empty string means the criterion is not applied.
-type AppointmentFilter struct {
-	// CustomerID filters appointments by customer ID.
-	CustomerID *uuid.UUID
-	// DealershipID filters appointments by dealership ID.
-	DealershipID *uuid.UUID
-	// Status filters appointments by status.
-	Status string
-}

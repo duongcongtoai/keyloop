@@ -29,7 +29,7 @@ type Store interface {
 	// GetAppointment retrieves an appointment and its resource allocations by ID.
 	GetAppointment(ctx context.Context, id uuid.UUID) (*model.Appointment, []model.ResourceAllocation, error)
 	// ListAppointmentsWithAllocations lists appointments and their resource allocations based on filter criteria.
-	ListAppointmentsWithAllocations(ctx context.Context, filter AppointmentFilter) ([]model.Appointment, []model.ResourceAllocation, error)
+	ListAppointmentsWithAllocations(ctx context.Context, filter model.AppointmentFilter) ([]model.Appointment, []model.ResourceAllocation, error)
 	// CancelAppointment cancels an appointment and its resource allocations.
 	CancelAppointment(ctx context.Context, id uuid.UUID) error
 	// FindEligibleTechnicians finds technicians matching eligibility and availability constraints.
@@ -277,7 +277,7 @@ func (s *Booking) GetAppointment(ctx context.Context, id uuid.UUID) (*Appointmen
 }
 
 // ListAppointments lists appointments matching the filter with resource allocations.
-func (s *Booking) ListAppointments(ctx context.Context, filter AppointmentFilter) ([]AppointmentResponse, error) {
+func (s *Booking) ListAppointments(ctx context.Context, filter model.AppointmentFilter) ([]AppointmentResponse, error) {
 	appointments, allocations, err := s.store.ListAppointmentsWithAllocations(ctx, filter)
 	if err != nil {
 		return nil, err

@@ -22,15 +22,16 @@ cmd/harness/       acceptance gate: builds and starts a server, then runs the sc
 internal/harness/  the eight HTTP acceptance scenarios and their report
 internal/seed/     seed UUID constants and SeedData, importable without the server
 openapi/           generated OpenAPI document (committed)
-scheduler/         composition root: GORM store, HTTP handler
-scheduler/model/   domain entities, ClockTime, schedule rules; no json tags
+scheduler/         composition root: HTTP handler, port assertions
+scheduler/model/   domain entities, value types, and the GORM repository
 scheduler/service/ booking orchestration, request/response types, Store port
 ```
 
-A domain follows the same shape: `${domain}/model/` holds entities and pure
-rules, `${domain}/service/` holds orchestration, the `Store` port, and the
-request/response types the HTTP layer uses, and `${domain}/` is the composition
-root that wires adapters around them. The dependency direction is
+A domain follows the same shape: `${domain}/model/` holds entities, pure rules,
+and the repository implementation, `${domain}/service/` holds orchestration, the
+`Store` port, and the request/response types the HTTP layer uses, and
+`${domain}/` is the composition root that wires adapters around them. The
+dependency direction is
 `${domain} -> ${domain}/service -> ${domain}/model`; see section 12 for the
 request/response rules.
 
@@ -139,6 +140,10 @@ Always read the database through the provider:
 ```go
 db := provider.GetDB(ctx)
 ```
+
+A domain's concrete repository lives in the domain's `model` package, for
+example `scheduler/model/store.go`, and the `service` package only declares the
+`Store` port it needs, so the port assertion belongs in the composition root.
 
 `Transaction` stores the transaction in the context, so nested calls use it:
 

@@ -13,6 +13,7 @@ import (
 	"github.com/duongcongtoai/helper/db/migrate"
 	"github.com/duongcongtoai/helper/log"
 	"github.com/duongcongtoai/helper/scheduler"
+	"github.com/duongcongtoai/helper/scheduler/model"
 	"github.com/duongcongtoai/helper/scheduler/service"
 	"gorm.io/driver/postgres"
 	gormio "gorm.io/gorm"
@@ -59,7 +60,7 @@ func main() {
 
 	provider := dbprovider.New(gormDB)
 
-	store := scheduler.NewGormStore(&provider)
+	store := model.NewGormStore(&provider)
 	svc := service.NewBooking(store)
 
 	mux := scheduler.NewMux(svc, logger)

@@ -123,19 +123,19 @@ func parseOptionalUUID(value, name string) (*uuid.UUID, error) {
 	return &id, nil
 }
 
-// newAppointmentFilter builds the service-layer filter from the validated query
+// newAppointmentFilter builds the domain filter from the validated query
 // parameters of GET /appointments. An empty status leaves the criterion
 // unapplied, matching the previous handler.
-func newAppointmentFilter(in *listAppointmentsInput) (service.AppointmentFilter, error) {
+func newAppointmentFilter(in *listAppointmentsInput) (model.AppointmentFilter, error) {
 	customerID, err := parseOptionalUUID(in.CustomerID, "customerId")
 	if err != nil {
-		return service.AppointmentFilter{}, err
+		return model.AppointmentFilter{}, err
 	}
 	dealershipID, err := parseOptionalUUID(in.DealershipID, "dealershipId")
 	if err != nil {
-		return service.AppointmentFilter{}, err
+		return model.AppointmentFilter{}, err
 	}
-	return service.AppointmentFilter{
+	return model.AppointmentFilter{
 		CustomerID:   customerID,
 		DealershipID: dealershipID,
 		Status:       in.Status,
