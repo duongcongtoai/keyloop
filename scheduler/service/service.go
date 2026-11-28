@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -178,12 +179,7 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 		return nil, model.ErrNoEligibleBay
 	}
 
-	selectedTechID := techIDs[0]
-	selectedBayID := bayIDs[0]
-
-	apptID := uuid.New()
 	appt := model.Appointment{
-		ID:              apptID,
 		CustomerID:      req.CustomerID,
 		VehicleID:       req.VehicleID,
 		DealershipID:    req.DealershipID,
@@ -197,13 +193,28 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 
 	timeRange := fmt.Sprintf("[%s,%s)", req.StartTime.UTC().Format(time.RFC3339Nano), endTime.UTC().Format(time.RFC3339Nano))
 
-	err = s.store.CreateAppointment(ctx, appt, selectedTechID, selectedBayID, timeRange)
-	if err != nil {
-		return nil, err
+	// CheckAvailability reads a snapshot; a concurrent booking can claim a pair
+	// between that read and the write, and the exclusion constraint arbitrates
+	// it. So walk every candidate (technician, service bay) pair and only give
+	// up once all of them conflict. Each attempt carries a fresh ID because the
+	// losing transaction rolled back and left no row behind.
+	var lastErr error
+	for _, techID := range techIDs {
+		for _, bayID := range bayIDs {
+			attempt := appt
+			attempt.ID = uuid.New()
+			if err := s.store.CreateAppointment(ctx, attempt, techID, bayID, timeRange); err != nil {
+				if !errors.Is(err, model.ErrConflict) {
+					return nil, err
+				}
+				lastErr = err
+				continue
+			}
+			response := newAppointmentResponse(attempt, techID, bayID)
+			return &response, nil
+		}
 	}
-
-	response := newAppointmentResponse(appt, selectedTechID, selectedBayID)
-	return &response, nil
+	return nil, fmt.Errorf("%w: every candidate resource pair conflicted: %v", model.ErrConflict, lastErr)
 }
 
 // resourcesFromAllocations maps ACTIVE resource allocations to the allocated

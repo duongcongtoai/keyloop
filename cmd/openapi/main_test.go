@@ -14,8 +14,7 @@ import (
 // TestGenerate covers the generator's file contract: it writes the document to
 // arbitrary paths (creating parent directories), terminates it with a newline,
 // emits OpenAPI 3.1 declaring the nine registered operations and no 422
-// response, and produces byte-identical output for the same input so
-// `make openapi-check` only ever reports real route changes.
+// response, and produces byte-identical output for the same input.
 func TestGenerate(t *testing.T) {
 	tests := []struct {
 		// name describes the output path layout under test.

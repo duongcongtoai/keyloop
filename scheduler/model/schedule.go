@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -57,7 +58,11 @@ func NewScheduleWindow(tz string, start, end time.Time) (ScheduleWindow, error) 
 	}, nil
 }
 
-// IsWithinOperatingHours checks if the schedule window falls entirely within operating hours.
+// IsWithinOperatingHours checks if the schedule window falls entirely within
+// operating hours. Both clocks and both boundaries are compared at second
+// precision, so a window that runs past closing by part of a minute is outside.
+// A clock reading 24:00:00 is end of day and stays inside a dealership that
+// closes at 24:00:00.
 func IsWithinOperatingHours(hours []DealershipOperatingHours, w ScheduleWindow) bool {
 	if w.CrossesMidnight {
 		return false
@@ -69,12 +74,12 @@ func IsWithinOperatingHours(hours []DealershipOperatingHours, w ScheduleWindow) 
 		return false
 	}
 
-	startMins := ctStart.Minutes()
-	endMins := ctEnd.Minutes()
+	startSecs := ctStart.Seconds()
+	endSecs := ctEnd.Seconds()
 
 	for _, oh := range hours {
 		if oh.Weekday == w.Weekday {
-			if startMins >= oh.StartTime.Minutes() && endMins <= oh.EndTime.Minutes() {
+			if startSecs >= oh.StartTime.Seconds() && endSecs <= oh.EndTime.Seconds() {
 				return true
 			}
 		}
@@ -83,14 +88,22 @@ func IsWithinOperatingHours(hours []DealershipOperatingHours, w ScheduleWindow) 
 	return false
 }
 
-// parseClockTime parses a "15:04:05" string into a ClockTime.
+// parseClockTime parses the canonical "15:04:05" clock a ScheduleWindow carries
+// into a ClockTime. It delegates to ClockTime.parse so the package has one clock
+// grammar: a single-digit field, a negative field and an out-of-range value are
+// rejected here exactly as they are when scanning a database value. The one
+// extra rule is that a fraction is refused instead of truncated, because
+// NewScheduleWindow always renders whole seconds. Fractional text belongs to
+// TIME(6) values reaching ClockTime.Scan, not to a schedule window.
 func parseClockTime(s string) (ClockTime, error) {
-	t, err := time.Parse("15:04:05", s)
-	if err != nil {
-		t, err = time.Parse("15:04", s)
-		if err != nil {
-			return ClockTime{}, err
-		}
+	if strings.ContainsRune(s, '.') {
+		return ClockTime{}, fmt.Errorf("scheduler: cannot parse %q as HH:MM:SS", s)
 	}
-	return ClockTime{Hour: t.Hour(), Minute: t.Minute(), Second: t.Second()}, nil
+
+	var ct ClockTime
+	if err := ct.parse(s); err != nil {
+		return ClockTime{}, err
+	}
+
+	return ct, nil
 }

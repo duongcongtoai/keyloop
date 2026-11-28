@@ -10,6 +10,7 @@ import (
 	"github.com/duongcongtoai/helper/scheduler/model"
 	"github.com/duongcongtoai/helper/scheduler/service"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -18,6 +19,8 @@ var _ service.Store = (*GormStore)(nil)
 
 // GormStore implements service.Store using GORM.
 type GormStore struct {
+	// provider resolves the session for each call, so a store used inside a
+	// transaction follows the transaction carried by the context.
 	provider dbprovider.Provider
 }
 
@@ -201,6 +204,11 @@ func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 }
 
 // FindEligibleTechnicians finds technicians matching eligibility and availability constraints within a dealership-local schedule window.
+//
+// A technician is excluded when an ACTIVE allocation overlaps the window, or
+// when a resource_unavailability row (technician leave, sickness) overlaps it.
+// The unavailability window is half-open against the absolute window bounds: a
+// record ending exactly at w.Start or starting exactly at w.End does not block.
 func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
 	query := `
 		SELECT DISTINCT t.resource_id
@@ -221,6 +229,12 @@ func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, s
 			  AND ra.status = 'ACTIVE'
 			  AND ra.time_range && tstzrange(?, ?, '[)')
 		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM resource_unavailability ru
+			WHERE ru.resource_id = t.resource_id
+			  AND ru.start_time < ?
+			  AND ru.end_time > ?
+		  )
 		ORDER BY t.resource_id
 	`
 
@@ -235,6 +249,8 @@ func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, s
 		w.EndClock,
 		w.Start.UTC().Format(time.RFC3339Nano),
 		w.End.UTC().Format(time.RFC3339Nano),
+		w.End.UTC().Format(time.RFC3339Nano),
+		w.Start.UTC().Format(time.RFC3339Nano),
 	).Scan(&techIDs).Error
 
 	if err != nil {
@@ -245,6 +261,11 @@ func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, s
 }
 
 // FindEligibleServiceBays finds service bays matching eligibility and availability constraints within a dealership-local schedule window.
+//
+// A bay is excluded when an ACTIVE allocation overlaps the window, or when a
+// resource_unavailability row (maintenance, blocked lift) overlaps it. The
+// unavailability window is half-open against the absolute window bounds: a
+// record ending exactly at w.Start or starting exactly at w.End does not block.
 func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
 	query := `
 		SELECT DISTINCT sb.resource_id
@@ -264,6 +285,12 @@ func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, s
 			  AND ra.status = 'ACTIVE'
 			  AND ra.time_range && tstzrange(?, ?, '[)')
 		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM resource_unavailability ru
+			WHERE ru.resource_id = sb.resource_id
+			  AND ru.start_time < ?
+			  AND ru.end_time > ?
+		  )
 		ORDER BY sb.resource_id
 	`
 
@@ -277,6 +304,8 @@ func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, s
 		w.EndClock,
 		w.Start.UTC().Format(time.RFC3339Nano),
 		w.End.UTC().Format(time.RFC3339Nano),
+		w.End.UTC().Format(time.RFC3339Nano),
+		w.Start.UTC().Format(time.RFC3339Nano),
 	).Scan(&bayIDs).Error
 
 	if err != nil {
@@ -286,7 +315,18 @@ func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, s
 	return bayIDs, nil
 }
 
+// exclusionViolationSQLSTATE is the PostgreSQL SQLSTATE for a violated exclusion
+// constraint. resource_allocations.no_overlapping_resource_allocations raises it
+// when two ACTIVE allocations for one resource overlap, which is the database's
+// arbitration between two concurrent bookings of the same technician or bay.
+const exclusionViolationSQLSTATE = "23P01"
+
 // CreateAppointment creates an appointment and locks its resource allocations transactionally.
+//
+// A losing concurrent booking surfaces as an exclusion-constraint violation
+// (SQLSTATE 23P01) from no_overlapping_resource_allocations. That is an expected
+// business outcome, so it is mapped to model.ErrConflict and every caller sees a
+// 409 instead of a 500. Any other database error keeps its raw cause.
 func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID, timeRange string) error {
 	return s.provider.Transaction(ctx, func(txCtx context.Context) error {
 		db := s.db(txCtx)
@@ -303,6 +343,10 @@ func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointmen
 			Status:        "ACTIVE",
 		}
 		if err := db.Create(&allocTech).Error; err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == exclusionViolationSQLSTATE {
+				return fmt.Errorf("resource allocation conflict: %w", model.ErrConflict)
+			}
 			return fmt.Errorf("failed to allocate technician resource: %w", err)
 		}
 
@@ -314,6 +358,10 @@ func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointmen
 			Status:        "ACTIVE",
 		}
 		if err := db.Create(&allocBay).Error; err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == exclusionViolationSQLSTATE {
+				return fmt.Errorf("resource allocation conflict: %w", model.ErrConflict)
+			}
 			return fmt.Errorf("failed to allocate service bay resource: %w", err)
 		}
 

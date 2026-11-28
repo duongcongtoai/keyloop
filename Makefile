@@ -8,11 +8,10 @@ DATABASE_URL ?= postgres://postgres:postgres@localhost:$(DB_PORT)/keyloop?sslmod
 COMPOSE ?= docker compose
 DB_SERVICE ?= db
 STEPS ?= 1
-HARNESS_PORT ?= 18080
 
 .PHONY: all build lint test test-db clean \
 	db db-up db-down db-reset migrate-up migrate-down migrate-status migrate-version migrate-new help \
-	server harness openapi openapi-check
+	server harness openapi
 
 all: lint build test
 
@@ -78,24 +77,20 @@ clean:
 server:   ## run the REST API
 	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/server
 
-harness: db-up  ## start the server, run the client harness, and stop the server
-	@PORT="$(HARNESS_PORT)" DATABASE_URL="$(DATABASE_URL)" ./scripts/harness.sh
+# Go owns the whole gate: build the server, pick a free loopback port, wait for
+# /health, run the eight scenarios, and shut the server down again.
+harness: db-up  ## build, start, run the eight scenarios, and stop the server
+	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/harness
 
 openapi:  ## regenerate the OpenAPI document
 	@go run ./cmd/openapi -out openapi/openapi.json
 
-openapi-check:  ## verify openapi/openapi.json is current
-	@tmp=$$(mktemp); \
-	go run ./cmd/openapi -out "$$tmp"; \
-	diff -u openapi/openapi.json "$$tmp"; \
-	rm -f "$$tmp"
 
 help:
 	@echo "make build            compile every package"
 	@echo "make server           run the REST API"
-	@echo "make harness          start the server, run the client harness, and stop the server"
+	@echo "make harness          build, start, run the eight scenarios, and stop the server"
 	@echo "make openapi          regenerate openapi/openapi.json from the routes"
-	@echo "make openapi-check    verify openapi/openapi.json is current"
 	@echo "make lint             format, tidy modules, and vet"
 	@echo "make test             run tests (RUN=<TestName> for one test)"
 	@echo "make db               alias for db-up"

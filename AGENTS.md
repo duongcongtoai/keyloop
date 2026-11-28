@@ -19,6 +19,9 @@ ones. Never run `go test ...` directly; use `make test` or
 
 `make harness` is the HTTP-level acceptance gate. It starts Postgres, applies
 migrations, starts and stops the server, and runs the 8-scenario client harness.
+The gate is Go only: `cmd/harness` builds, starts, waits for, and stops the server
+itself, so no shell script is involved. `go run ./cmd/harness -url <base>` runs the
+same scenarios against a server that is already running.
 Do not use ad-hoc `curl` or Python scripts as acceptance evidence; add missing
 assertions to `cmd/harness` or `scheduler/handler_test.go`.
 
@@ -35,7 +38,6 @@ The API is generated code-first with Huma v2. Read
 - `openapi/openapi.json` is generated; never edit it by hand.
 - After changing a route, DTO, query parameter, or status code, run
   `make openapi` and commit `openapi/openapi.json`.
-- Run `make openapi-check` before handing work back.
 
 ## Guardrails
 

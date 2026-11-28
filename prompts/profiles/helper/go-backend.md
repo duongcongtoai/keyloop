@@ -9,8 +9,6 @@ the detail in `docs/patterns.md`.
 - `metrics` depends only on Prometheus and gRPC/protobuf.
 - `db` subpackages may depend on GORM, pgx, and `metrics`, but must not depend on
   `log` or on each other in a cycle.
-- `db/queue` owns queue behaviour and queue metrics; `db/gorm` owns connection
-  setup and transaction context.
 - Do not introduce company-internal imports. The module must build with the
   dependencies in `go.mod` only.
 
@@ -64,7 +62,7 @@ the detail in `docs/patterns.md`.
 - Add table-driven unit tests next to the package.
 - The test protocol is `RUN=<TestName> make test`; use `make test` for the whole suite. Never run raw `go test ...`.
 - Integration tests read `TEST_DATABASE_URL` and live under `./db/...`; run them with `TEST_DATABASE_URL=... RUN=<TestName> make test` or `make test-db`.
-- Before reporting done: `gofmt -w .`, then `make check`, then `RUN=<TestName> make test` (or `make test` for the full suite).
+- Before reporting done: `make lint`, then `RUN=<TestName> make test` (or `make test` for the full suite).
 
 ## Dependencies
 

@@ -1,10 +1,5 @@
 package metrics
 
-import (
-	"strings"
-	"unicode"
-)
-
 // Name elements
 type NameOpts struct {
 	namespace string
@@ -52,6 +47,24 @@ func (no NameOpts) Name(name string) NameOpts {
 	return no
 }
 
+// isMetricsByte reports whether b may appear in a metrics name element. Only the
+// ASCII characters a-z, A-Z, 0-9, '_' and ':' are accepted. ASCII is deliberate:
+// unicode.IsLetter and unicode.IsDigit also accept non-ASCII runes such as 'é'
+// or the Arabic-Indic digit '١', which name validation outside Prometheus'
+// UTF-8 mode rejects, moving the failure from init time to registration time
+// with a different message.
+func isMetricsByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') ||
+		b == '_' ||
+		b == ':'
+}
+
+// validateMetricsString panics unless s is usable as a metrics name element: it
+// must be non-empty, contain only the bytes accepted by isMetricsByte, and must
+// not start with a digit. Panicking is intentional: an invalid name is a
+// programming error that must surface where the name is written.
 func validateMetricsString(s string) {
 	if len(s) == 0 {
 		panic("metrics string is empty")
@@ -61,9 +74,9 @@ func validateMetricsString(s string) {
 		panic("metrics string cannot start with a number")
 	}
 
-	if strings.ContainsFunc(s, func(r rune) bool {
-		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == ':')
-	}) {
-		panic("metrics string contains invalid characters")
+	for i := 0; i < len(s); i++ {
+		if !isMetricsByte(s[i]) {
+			panic("metrics string contains invalid characters")
+		}
 	}
 }

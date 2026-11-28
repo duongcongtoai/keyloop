@@ -29,13 +29,12 @@ overlapping bookings for one resource with a GiST exclusion constraint on
 `resource_allocations`, so concurrent requests cannot double book.
 
 `make openapi` regenerates the committed `openapi/openapi.json` from the Huma
-route registrations, and `make openapi-check` verifies that file is current.
+route registrations.
 
 ## Excluded on purpose
 
 - `db/gorm/geo` depended on proprietary API types.
 - `db/util/iam` was IAM-specific.
-- `db/queue/goose-queue-cli` was a project-specific CLI.
 - The original enum mapper error type was replaced with `fmt.Errorf`.
 
 ## Notes

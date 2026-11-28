@@ -1,7 +1,6 @@
 // Command openapi writes the scheduler's OpenAPI 3.1 document to a file without
 // starting a server. `make openapi` runs it to refresh the committed
-// openapi/openapi.json and `make openapi-check` runs it to a temporary path and
-// diffs the result, so the checked-in document cannot drift from the routes.
+// openapi/openapi.json.
 package main
 
 import (

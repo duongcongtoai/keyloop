@@ -11,13 +11,14 @@ metrics/           root registration helpers + canary/ + grpc/
 db/cmd/            configuration and flags, no database handle
 db/gorm/           connection setup, transaction context, logger
 db/metrics/        database/sql pool metrics
-db/queue/          queue schema, worker loop, leases, retention, metrics
 db/test/           integration-test helpers
 db/util/           small pure helpers
 db/migrate/        Goose wrapper (Up, Down, Status, Version)
 migrations/        embedded Goose SQL migrations
 cmd/migrate/       migration CLI
 cmd/openapi/       OpenAPI document generator
+cmd/harness/       acceptance gate: builds and starts a server, then runs the scenarios
+internal/harness/  the eight HTTP acceptance scenarios and their report
 openapi/           generated OpenAPI document (committed)
 scheduler/         composition root: GORM store, HTTP handler, seed data
 scheduler/model/   domain entities, ClockTime, schedule rules; no json tags
@@ -31,8 +32,17 @@ root that wires adapters around them. The dependency direction is
 `${domain} -> ${domain}/service -> ${domain}/model`; see section 13 for the
 request/response rules.
 
+Acceptance testing has one entry point. `cmd/harness` owns the process lifecycle of
+managed mode - build `./cmd/server`, pick a free loopback port, start it, wait for
+`/health`, shut it down, and print the log tail on failure - while
+`internal/harness` owns only the scenario content and its report. Because the two
+are separate, `cmd/harness -url http://host:port` runs the same scenarios against a
+deployed server without importing any process management.
+
 Rules:
 
+- Repository tooling is Go. Acceptance orchestration belongs in `cmd/harness`; do
+  not reintroduce a shell script for the gate.
 - A package must not import a sibling package just for a type. Put shared types
   in the lower-level package.
 - `log` is dependency-light; do not make it import `metrics` or `db`.
@@ -203,7 +213,6 @@ RUN=<TestName> make test   # or make test for the full suite
   `var` block so the metric set is visible in one place.
 - Use `errors.Is` and `errors.As`; do not compare error strings.
 - Keep functions short and flat. Prefer early returns.
-- Format with `gofmt`; do not hand-align code.
 - Use Conventional Commits: `feat:`, `fix:`, `chore:`, `docs:`, `test:`.
 
 ## 11. Change checklist
@@ -213,10 +222,7 @@ Before opening a change:
 - [ ] `make lint` passes.
 - [ ] `go build ./...` passes.
 - [ ] `RUN=<TestName> make test` (or `make test`) passes.
-- [ ] No company-internal imports.
 - [ ] New exported API has a doc comment and a test.
-- [ ] Metric names and queue columns are unchanged, or the change is documented
-      as a compatibility break with a migration.
 
 ## 12. Migrations
 

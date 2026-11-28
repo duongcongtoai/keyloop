@@ -67,7 +67,16 @@ func (ct ClockTime) Minutes() int {
 	return ct.Hour*60 + ct.Minute
 }
 
-// parse parses an "HH:MM:SS" or "HH:MM:SS.ffffff" clock string.
+// Seconds returns the total number of seconds since midnight. Unlike Minutes it
+// keeps the Second field, so comparisons that must not round a clock down to a
+// whole minute use this one.
+func (ct ClockTime) Seconds() int {
+	return ct.Hour*3600 + ct.Minute*60 + ct.Second
+}
+
+// parse parses an "HH:MM:SS" or "HH:MM:SS.ffffff" clock string. A leading '-'
+// fits the two characters a field reserves, so the range check has to reject
+// negatives: otherwise Scan stores a ClockTime that Value refuses to write.
 func (ct *ClockTime) parse(s string) error {
 	base := s
 	for i := 0; i < len(s); i++ {
@@ -94,7 +103,7 @@ func (ct *ClockTime) parse(s string) error {
 		return fmt.Errorf("scheduler: cannot parse %q as HH:MM:SS: %w", s, err)
 	}
 
-	if h > 24 || m > 59 || sec > 59 {
+	if h < 0 || m < 0 || sec < 0 || h > 24 || m > 59 || sec > 59 {
 		return fmt.Errorf("scheduler: clock %q out of range", s)
 	}
 	if h == 24 && (m > 0 || sec > 0) {
