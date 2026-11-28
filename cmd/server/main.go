@@ -66,10 +66,8 @@ func main() {
 
 	store := scheduler.NewGormStore(&provider)
 	svc := service.NewBooking(store)
-	handler := scheduler.NewHandler(svc, logger)
 
-	mux := http.NewServeMux()
-	handler.RegisterRoutes(mux)
+	mux := scheduler.NewMux(svc, logger)
 
 	server := &http.Server{
 		Addr:         ":" + port,

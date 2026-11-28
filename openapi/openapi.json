@@ -1,0 +1,655 @@
+{
+  "components": {
+    "schemas": {
+      "AppointmentResources": {
+        "additionalProperties": false,
+        "properties": {
+          "serviceBayId": {
+            "type": "string"
+          },
+          "technicianId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "technicianId",
+          "serviceBayId"
+        ],
+        "type": "object"
+      },
+      "AppointmentResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "customerId": {
+            "type": "string"
+          },
+          "dealershipId": {
+            "type": "string"
+          },
+          "durationMinutes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "endTime": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "resources": {
+            "$ref": "#/components/schemas/AppointmentResources"
+          },
+          "serviceTypeId": {
+            "type": "string"
+          },
+          "startTime": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "vehicleId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "customerId",
+          "vehicleId",
+          "dealershipId",
+          "serviceTypeId",
+          "startTime",
+          "endTime",
+          "durationMinutes",
+          "resources",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "AvailabilityResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "candidateServiceBays": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "candidateTechnicians": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "dealershipId": {
+            "type": "string"
+          },
+          "durationMinutes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "endTime": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "serviceTypeId": {
+            "type": "string"
+          },
+          "startTime": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "dealershipId",
+          "serviceTypeId",
+          "startTime",
+          "endTime",
+          "durationMinutes",
+          "candidateTechnicians",
+          "candidateServiceBays"
+        ],
+        "type": "object"
+      },
+      "CreateAppointmentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "customerId": {
+            "description": "Customer requesting the service",
+            "format": "uuid",
+            "type": "string"
+          },
+          "dealershipId": {
+            "description": "Target dealership",
+            "format": "uuid",
+            "type": "string"
+          },
+          "serviceTypeId": {
+            "description": "Requested service type",
+            "format": "uuid",
+            "type": "string"
+          },
+          "startTime": {
+            "description": "Requested start time (RFC3339)",
+            "format": "date-time",
+            "type": "string"
+          },
+          "vehicleId": {
+            "description": "Customer vehicle",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customerId",
+          "vehicleId",
+          "dealershipId",
+          "serviceTypeId",
+          "startTime"
+        ],
+        "type": "object"
+      },
+      "DealershipResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "timezone"
+        ],
+        "type": "object"
+      },
+      "HealthBody": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "LegacyError": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "ServiceTypeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "durationMinutes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "durationMinutes"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Resource-constrained service appointment scheduling",
+    "title": "Keyloop Scheduler API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/appointments": {
+      "get": {
+        "description": "Returns every appointment matching the optional filters. An empty result is serialised as [].",
+        "operationId": "list-appointments",
+        "parameters": [
+          {
+            "description": "Filter by customer UUID",
+            "explode": false,
+            "in": "query",
+            "name": "customerId",
+            "schema": {
+              "description": "Filter by customer UUID",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by dealership UUID",
+            "explode": false,
+            "in": "query",
+            "name": "dealershipId",
+            "schema": {
+              "description": "Filter by dealership UUID",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by appointment status",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "Filter by appointment status",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AppointmentResponse"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List appointments",
+        "tags": [
+          "appointments"
+        ]
+      },
+      "post": {
+        "operationId": "create-appointment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAppointmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppointmentResponse"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create an appointment",
+        "tags": [
+          "appointments"
+        ]
+      }
+    },
+    "/appointments/{id}": {
+      "get": {
+        "description": "Returns one appointment with its allocated resources.",
+        "operationId": "get-appointment",
+        "parameters": [
+          {
+            "description": "Identifier of the appointment",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "Identifier of the appointment",
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppointmentResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get an appointment",
+        "tags": [
+          "appointments"
+        ]
+      }
+    },
+    "/appointments/{id}/cancel": {
+      "patch": {
+        "description": "Cancels the appointment and releases its resources. Cancelling an already-cancelled appointment succeeds.",
+        "operationId": "cancel-appointment",
+        "parameters": [
+          {
+            "description": "Identifier of the appointment",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "Identifier of the appointment",
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Cancel an appointment",
+        "tags": [
+          "appointments"
+        ]
+      },
+      "post": {
+        "description": "POST alias for the PATCH cancel route, for clients that cannot send a bodyless PATCH.",
+        "operationId": "cancel-appointment-post",
+        "parameters": [
+          {
+            "description": "Identifier of the appointment",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "Identifier of the appointment",
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Cancel an appointment",
+        "tags": [
+          "appointments"
+        ]
+      }
+    },
+    "/availability": {
+      "get": {
+        "description": "Reports whether technicians and service bays are free for the requested slot.",
+        "operationId": "check-availability",
+        "parameters": [
+          {
+            "description": "Target dealership UUID",
+            "explode": false,
+            "in": "query",
+            "name": "dealershipId",
+            "required": true,
+            "schema": {
+              "description": "Target dealership UUID",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Requested service type UUID",
+            "explode": false,
+            "in": "query",
+            "name": "serviceTypeId",
+            "required": true,
+            "schema": {
+              "description": "Requested service type UUID",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Slot start time (RFC3339)",
+            "explode": false,
+            "in": "query",
+            "name": "startTime",
+            "required": true,
+            "schema": {
+              "description": "Slot start time (RFC3339)",
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailabilityResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Check slot availability",
+        "tags": [
+          "availability"
+        ]
+      }
+    },
+    "/dealerships": {
+      "get": {
+        "description": "Returns every dealership with its operating timezone.",
+        "operationId": "list-dealerships",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DealershipResponse"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List dealerships",
+        "tags": [
+          "master-data"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "Reports that the scheduler service is running.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Liveness probe",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/service-types": {
+      "get": {
+        "description": "Returns every service type with its fixed duration.",
+        "operationId": "list-service-types",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceTypeResponse"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List service types",
+        "tags": [
+          "master-data"
+        ]
+      }
+    }
+  }
+}
