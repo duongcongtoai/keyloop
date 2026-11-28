@@ -17,6 +17,8 @@ db/util/           small pure helpers
 db/migrate/        Goose wrapper (Up, Down, Status, Version)
 migrations/        embedded Goose SQL migrations
 cmd/migrate/       migration CLI
+cmd/openapi/       OpenAPI document generator
+openapi/           generated OpenAPI document (committed)
 scheduler/         composition root: GORM store, HTTP handler, seed data
 scheduler/model/   domain entities, ClockTime, schedule rules; no json tags
 scheduler/service/ booking orchestration, request/response types, Store port
@@ -179,8 +181,7 @@ change them only with a migration and a clear reason.
 - Run the full verification:
 
 ```bash
-gofmt -l .
-make check
+make lint
 RUN=<TestName> make test   # or make test for the full suite
 ```
 
@@ -209,8 +210,7 @@ RUN=<TestName> make test   # or make test for the full suite
 
 Before opening a change:
 
-- [ ] `gofmt -l .` prints nothing.
-- [ ] `make check` passes.
+- [ ] `make lint` passes.
 - [ ] `go build ./...` passes.
 - [ ] `RUN=<TestName> make test` (or `make test`) passes.
 - [ ] No company-internal imports.

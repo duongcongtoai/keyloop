@@ -21,9 +21,11 @@ Why it matters:
 Rule: HTTP-level assertions belong in `scheduler/handler_test.go` or
 `cmd/harness`. An inline script is acceptable for diagnosis only, never as the
 acceptance gate. If a comparison is worth performing twice, it becomes a Go
-test.
+test. `make harness` now owns the server lifecycle and is the acceptance gate.
 
 ## 2. OpenAPI generation was documented before it existed
+
+Status: resolved — the generator and Makefile targets exist; see "Decision" below.
 
 Symptom: `AGENTS.md` states that input/output types live in `scheduler/httpapi`,
 that `make openapi` and `make openapi-check` exist, and that

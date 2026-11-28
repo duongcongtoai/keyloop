@@ -535,7 +535,7 @@ Update `AGENTS.md` and `README.md`:
 
 ```bash
 go get github.com/danielgtaylor/huma/v2@v2.41.0
-make check
+make lint
 make test
 make openapi
 make openapi-check

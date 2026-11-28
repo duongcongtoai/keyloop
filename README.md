@@ -20,12 +20,16 @@ Personal Go helper library with three reusable areas and one example service:
 ```bash
 make migrate-up  # or: make db-reset
 make server      # run the REST API
-make harness     # 8-scenario client harness against a running server
+make harness     # start the server, run the 8-scenario client harness, stop the server
 ```
 
-`examples/curl_examples.sh` exercises the same endpoints with cURL. Postgres
-rejects overlapping bookings for one resource with a GiST exclusion constraint
-on `resource_allocations`, so concurrent requests cannot double book.
+`make harness` starts Postgres if needed, applies migrations, starts the server
+on `127.0.0.1:18080`, runs the harness, and stops the server. Postgres rejects
+overlapping bookings for one resource with a GiST exclusion constraint on
+`resource_allocations`, so concurrent requests cannot double book.
+
+`make openapi` regenerates the committed `openapi/openapi.json` from the Huma
+route registrations, and `make openapi-check` verifies that file is current.
 
 ## Excluded on purpose
 
@@ -55,13 +59,14 @@ import (
 ## Development
 
 ```bash
-make check
+make lint
 go build ./...
 make test
 ```
 
-Tests run through `make test`; use `RUN=<TestName> make test` for a single test.
-`make test-db` starts Postgres, applies migrations, and runs database tests.
+`make lint` formats, tidies modules, and vets. Tests run through `make test`;
+use `RUN=<TestName> make test` for a single test. `make test-db` starts Postgres,
+applies migrations, and runs database tests.
 
 See `AGENTS.md` for the repository guide and `docs/patterns.md` for the coding
 patterns.

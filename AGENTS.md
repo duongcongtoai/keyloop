@@ -17,14 +17,17 @@ See `docs/patterns.md` §1.
 ones. Never run `go test ...` directly; use `make test` or
 `RUN=<TestName> make test`.
 
+`make harness` is the HTTP-level acceptance gate. It starts Postgres, applies
+migrations, starts and stops the server, and runs the 8-scenario client harness.
+Do not use ad-hoc `curl` or Python scripts as acceptance evidence; add missing
+assertions to `cmd/harness` or `scheduler/handler_test.go`.
+
 ## HTTP API specification
 
-The API will be generated code-first with Huma v2. Read
+The API is generated code-first with Huma v2. Read
 `docs/api-spec-plan.md` before adding or changing a route.
 
-Status: planned, not yet implemented — see `docs/api-spec-plan.md`.
-
-- Route registration and Huma configuration will live in `scheduler/huma.go` in
+- Route registration and Huma configuration live in `scheduler/huma.go` in
   the root `scheduler` package; request/response types stay in
   `scheduler/service`.
 - Huma serves `/openapi.json`, `/openapi.yaml`, `/openapi-3.0.json`,
