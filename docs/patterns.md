@@ -16,11 +16,13 @@ db/util/           small pure helpers
 db/migrate/        Goose wrapper (Up, Down, Status, Version)
 migrations/        embedded Goose SQL migrations
 cmd/migrate/       migration CLI
+cmd/seed/          explicit seeding CLI: migrations plus the development data
 cmd/openapi/       OpenAPI document generator
 cmd/harness/       acceptance gate: builds and starts a server, then runs the scenarios
 internal/harness/  the eight HTTP acceptance scenarios and their report
+internal/seed/     seed UUID constants and SeedData, importable without the server
 openapi/           generated OpenAPI document (committed)
-scheduler/         composition root: GORM store, HTTP handler, seed data
+scheduler/         composition root: GORM store, HTTP handler
 scheduler/model/   domain entities, ClockTime, schedule rules; no json tags
 scheduler/service/ booking orchestration, request/response types, Store port
 ```
@@ -43,6 +45,10 @@ Rules:
 
 - Repository tooling is Go. Acceptance orchestration belongs in `cmd/harness`; do
   not reintroduce a shell script for the gate.
+- Seeding is explicit. `internal/seed` holds the seed identifiers and `SeedData`,
+  `cmd/seed` (run by `make seed`) is the only seeding path, and the server never
+  seeds on boot. Clients that need the identifiers import `internal/seed`, not the
+  domain root.
 - A package must not import a sibling package just for a type. Put shared types
   in the lower-level package.
 - `log` is dependency-light; do not make it import `metrics` or `db`.
@@ -262,7 +268,7 @@ response.
 ```
 ${domain}/model     entities, pure value types (no json tags)
 ${domain}/service   orchestration, Store port, request/response types, mappers
-${domain}/          composition root: HTTP handler, adapters, seed data
+${domain}/          composition root: HTTP handler, adapters
 ```
 
 Rules:

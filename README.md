@@ -15,44 +15,26 @@ Personal Go helper library with three reusable areas and one example service:
 - `scheduler/model/` — entities, `ClockTime`, schedule rules; no json tags.
 - `scheduler/service/` — booking orchestration, request/response types, `Store`
   port.
-- `scheduler/` — composition root: `GormStore`, HTTP handler, seed data.
+- `scheduler/` — composition root: `GormStore`, HTTP handler.
+- `internal/seed/` — the fixed seed identifiers and `SeedData`, used by `cmd/seed`,
+  the harness, and the tests.
 
 ```bash
 make migrate-up  # or: make db-reset
+make seed        # apply migrations and seed the development data
 make server      # run the REST API
 make harness     # start the server, run the 8-scenario client harness, stop the server
 ```
 
+Run `make seed` once after `make db-up`; `make server` no longer seeds on boot.
+`make harness` depends on `seed`, so the acceptance gate always starts from the
+seeded master data.
+
 `make harness` starts Postgres if needed, applies migrations, starts the server
-on `127.0.0.1:18080`, runs the harness, and stops the server. Postgres rejects
-overlapping bookings for one resource with a GiST exclusion constraint on
-`resource_allocations`, so concurrent requests cannot double book.
+on `127.0.0.1:18080`, runs the harness, and stops the server.
 
 `make openapi` regenerates the committed `openapi/openapi.json` from the Huma
 route registrations.
-
-## Excluded on purpose
-
-- `db/gorm/geo` depended on proprietary API types.
-- `db/util/iam` was IAM-specific.
-- The original enum mapper error type was replaced with `fmt.Errorf`.
-
-## Notes
-
-- The canary metric namespace is `helper_canary`.
-- `db/test.GetDatabaseURL` reads `TEST_DATABASE_URL` instead of hardcoding a CI
-  Postgres host.
-- Integration tests that require Postgres were not copied.
-
-## Use
-
-```go
-import (
-    "github.com/duongcongtoai/helper/log"
-    "github.com/duongcongtoai/helper/metrics"
-    "github.com/duongcongtoai/helper/db/gorm"
-)
-```
 
 ## Development
 
@@ -103,10 +85,3 @@ make test-db          # start Postgres, migrate, and run database tests
 
 The development database listens on `localhost:55432` and uses database
 `keyloop`. Override with `DB_PORT` or `DATABASE_URL`.
-
-
-
-## Licensing
-
-This is a personal extraction. Review the original modules' licensing terms
-before publishing or redistributing.

@@ -181,12 +181,17 @@ func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter 
 	return appointments, allocations, nil
 }
 
-// CancelAppointment cancels an appointment and its resource allocations in a transaction.
+// CancelAppointment cancels an appointment and its resource allocations in a
+// transaction. It is idempotent: cancelling an already-cancelled appointment
+// succeeds, so only an unknown id reports model.ErrNotFound.
 func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 	return s.provider.Transaction(ctx, func(txCtx context.Context) error {
 		db := s.db(txCtx)
 
-		result := db.Model(&model.Appointment{}).Where("id = ? AND status != 'CANCELLED'", id).Update("status", "CANCELLED")
+		// No "status != 'CANCELLED'": PostgreSQL counts a row as affected even
+		// when the assigned value equals the stored one, so a repeat cancel still
+		// reports one affected row and stays distinguishable from an unknown id.
+		result := db.Model(&model.Appointment{}).Where("id = ?", id).Update("status", "CANCELLED")
 		if result.Error != nil {
 			return fmt.Errorf("failed to cancel appointment: %w", result.Error)
 		}
@@ -323,11 +328,16 @@ const exclusionViolationSQLSTATE = "23P01"
 
 // CreateAppointment creates an appointment and locks its resource allocations transactionally.
 //
+// The half-open [start,end) tstzrange literal is built here from the
+// appointment's StartTime and EndTime: range syntax is a persistence detail
+// and never crosses the Store boundary as a caller-supplied string.
+//
 // A losing concurrent booking surfaces as an exclusion-constraint violation
 // (SQLSTATE 23P01) from no_overlapping_resource_allocations. That is an expected
 // business outcome, so it is mapped to model.ErrConflict and every caller sees a
 // 409 instead of a 500. Any other database error keeps its raw cause.
-func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID, timeRange string) error {
+func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID) error {
+	timeRange := fmt.Sprintf("[%s,%s)", appt.StartTime.UTC().Format(time.RFC3339Nano), appt.EndTime.UTC().Format(time.RFC3339Nano))
 	return s.provider.Transaction(ctx, func(txCtx context.Context) error {
 		db := s.db(txCtx)
 
@@ -367,20 +377,4 @@ func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointmen
 
 		return nil
 	})
-}
-
-// CheckAvailability checks if resources are available and returns eligible resources.
-func (s *GormStore) CheckAvailability(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) (bool, []uuid.UUID, []uuid.UUID, error) {
-	techIDs, err := s.FindEligibleTechnicians(ctx, dealershipID, serviceTypeID, w)
-	if err != nil {
-		return false, nil, nil, err
-	}
-
-	bayIDs, err := s.FindEligibleServiceBays(ctx, dealershipID, serviceTypeID, w)
-	if err != nil {
-		return false, nil, nil, err
-	}
-
-	available := len(techIDs) > 0 && len(bayIDs) > 0
-	return available, techIDs, bayIDs, nil
 }

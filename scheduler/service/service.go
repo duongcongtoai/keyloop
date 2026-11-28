@@ -36,10 +36,11 @@ type Store interface {
 	FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error)
 	// FindEligibleServiceBays finds service bays matching eligibility and availability constraints.
 	FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error)
-	// CreateAppointment creates an appointment and locks its resource allocations.
-	CreateAppointment(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID, timeRange string) error
-	// CheckAvailability checks if resources are available and returns eligible resources.
-	CheckAvailability(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) (bool, []uuid.UUID, []uuid.UUID, error)
+	// CreateAppointment creates an appointment and locks its resource
+	// allocations. The adapter derives any storage-specific time-range
+	// representation from appt.StartTime and appt.EndTime; callers pass only
+	// domain values.
+	CreateAppointment(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID) error
 }
 
 // Booking provides business logic for appointment scheduling and availability.
@@ -92,10 +93,21 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 		return &response, nil
 	}
 
-	available, techIDs, bayIDs, err := s.store.CheckAvailability(ctx, req.DealershipID, req.ServiceTypeID, w)
+	// The availability rule lives here in the service: a slot is available
+	// only when both candidate lists are non-empty. Technicians are looked up
+	// first, then service bays, so a technician-query failure surfaces before
+	// the bay query runs.
+	techIDs, err := s.store.FindEligibleTechnicians(ctx, req.DealershipID, req.ServiceTypeID, w)
 	if err != nil {
 		return nil, err
 	}
+
+	bayIDs, err := s.store.FindEligibleServiceBays(ctx, req.DealershipID, req.ServiceTypeID, w)
+	if err != nil {
+		return nil, err
+	}
+
+	available := len(techIDs) > 0 && len(bayIDs) > 0
 
 	var reason string
 	if !available {
@@ -164,7 +176,15 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 		return nil, model.ErrOutsideOperatingHours
 	}
 
-	_, techIDs, bayIDs, err := s.store.CheckAvailability(ctx, req.DealershipID, req.ServiceTypeID, w)
+	// Read the candidate lists through the same two store calls the
+	// availability endpoint composes; the service decides bookability from the
+	// list contents.
+	techIDs, err := s.store.FindEligibleTechnicians(ctx, req.DealershipID, req.ServiceTypeID, w)
+	if err != nil {
+		return nil, err
+	}
+
+	bayIDs, err := s.store.FindEligibleServiceBays(ctx, req.DealershipID, req.ServiceTypeID, w)
 	if err != nil {
 		return nil, err
 	}
@@ -191,19 +211,17 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 		CreatedAt:       time.Now(),
 	}
 
-	timeRange := fmt.Sprintf("[%s,%s)", req.StartTime.UTC().Format(time.RFC3339Nano), endTime.UTC().Format(time.RFC3339Nano))
-
-	// CheckAvailability reads a snapshot; a concurrent booking can claim a pair
-	// between that read and the write, and the exclusion constraint arbitrates
-	// it. So walk every candidate (technician, service bay) pair and only give
-	// up once all of them conflict. Each attempt carries a fresh ID because the
-	// losing transaction rolled back and left no row behind.
+	// The eligibility reads return a snapshot; a concurrent booking can claim
+	// a pair between that read and the write, and the exclusion constraint
+	// arbitrates it. So walk every candidate (technician, service bay) pair
+	// and only give up once all of them conflict. Each attempt carries a fresh
+	// ID because the losing transaction rolled back and left no row behind.
 	var lastErr error
 	for _, techID := range techIDs {
 		for _, bayID := range bayIDs {
 			attempt := appt
 			attempt.ID = uuid.New()
-			if err := s.store.CreateAppointment(ctx, attempt, techID, bayID, timeRange); err != nil {
+			if err := s.store.CreateAppointment(ctx, attempt, techID, bayID); err != nil {
 				if !errors.Is(err, model.ErrConflict) {
 					return nil, err
 				}

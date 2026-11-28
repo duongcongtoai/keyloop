@@ -12,8 +12,7 @@ import (
 )
 
 // createAppointmentCall records one Store.CreateAppointment invocation so a
-// test can assert the exact appointment, resources, and range string the
-// service built.
+// test can assert the exact appointment and resources the service built.
 type createAppointmentCall struct {
 	// appointment is the appointment the service asked the store to create.
 	appointment model.Appointment
@@ -21,8 +20,6 @@ type createAppointmentCall struct {
 	technicianID uuid.UUID
 	// serviceBayID is the service bay resource allocated for the appointment.
 	serviceBayID uuid.UUID
-	// timeRange is the range string passed to the store.
-	timeRange string
 }
 
 // fakeStore is a configurable service.Store double. Every method delegates to a
@@ -59,16 +56,14 @@ type fakeStore struct {
 	// cancelAppointment backs CancelAppointment.
 	cancelAppointment func(ctx context.Context, id uuid.UUID) error
 	// findEligibleTechnicians backs FindEligibleTechnicians; the Booking
-	// service never calls it, it exists only to satisfy Store.
+	// service calls it first when composing the availability rule.
 	findEligibleTechnicians func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error)
 	// findEligibleServiceBays backs FindEligibleServiceBays; the Booking
-	// service never calls it, it exists only to satisfy Store.
+	// service calls it second when composing the availability rule.
 	findEligibleServiceBays func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error)
 	// createAppointment backs CreateAppointment; when nil the recorded call
 	// defaults to success.
-	createAppointment func(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID, timeRange string) error
-	// checkAvailability backs CheckAvailability.
-	checkAvailability func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) (bool, []uuid.UUID, []uuid.UUID, error)
+	createAppointment func(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID) error
 }
 
 // _ compile-time assertion that fakeStore satisfies Store; if a method is
@@ -202,27 +197,17 @@ func (f *fakeStore) FindEligibleServiceBays(ctx context.Context, dealershipID, s
 
 // CreateAppointment records the invocation and calls the configured
 // createAppointment function, defaulting to success when it is nil.
-func (f *fakeStore) CreateAppointment(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID, timeRange string) error {
+func (f *fakeStore) CreateAppointment(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID) error {
 	f.record("CreateAppointment")
 	f.createCalls = append(f.createCalls, createAppointmentCall{
 		appointment:  appt,
 		technicianID: techID,
 		serviceBayID: bayID,
-		timeRange:    timeRange,
 	})
 	if f.createAppointment == nil {
 		return nil
 	}
-	return f.createAppointment(ctx, appt, techID, bayID, timeRange)
-}
-
-// CheckAvailability calls the configured checkAvailability function.
-func (f *fakeStore) CheckAvailability(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) (bool, []uuid.UUID, []uuid.UUID, error) {
-	f.record("CheckAvailability")
-	if f.checkAvailability == nil {
-		panic("fakeStore.CheckAvailability not configured")
-	}
-	return f.checkAvailability(ctx, dealershipID, serviceTypeID, w)
+	return f.createAppointment(ctx, appt, techID, bayID)
 }
 
 // TestServicePassesLocalValuesToStore tests that the service correctly passes local window values to store.
@@ -249,10 +234,12 @@ func TestServicePassesLocalValuesToStore(t *testing.T) {
 		listOperatingHours: func(ctx context.Context, dealershipID uuid.UUID) ([]model.DealershipOperatingHours, error) {
 			return hours, nil
 		},
-		checkAvailability: func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) (bool, []uuid.UUID, []uuid.UUID, error) {
+		findEligibleTechnicians: func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
 			capturedWindow = w
-			ok := model.IsWithinOperatingHours(hours, w)
-			return ok, nil, nil, nil
+			return nil, nil
+		},
+		findEligibleServiceBays: func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
+			return nil, nil
 		},
 	}
 

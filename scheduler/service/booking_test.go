@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -84,8 +83,11 @@ func (f *bookingFixture) store(techIDs, bayIDs []uuid.UUID) *fakeStore {
 		listOperatingHours: func(ctx context.Context, dealershipID uuid.UUID) ([]model.DealershipOperatingHours, error) {
 			return f.hours, nil
 		},
-		checkAvailability: func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) (bool, []uuid.UUID, []uuid.UUID, error) {
-			return len(techIDs) > 0 && len(bayIDs) > 0, techIDs, bayIDs, nil
+		findEligibleTechnicians: func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
+			return techIDs, nil
+		},
+		findEligibleServiceBays: func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
+			return bayIDs, nil
 		},
 	}
 }
@@ -160,13 +162,22 @@ func TestBookingCreateAppointmentGetterErrors(t *testing.T) {
 			wantCalls: []string{"GetDealership", "GetServiceType", "GetCustomer", "GetVehicle", "ListOperatingHours"},
 		},
 		{
-			name: "CheckAvailability",
+			name: "FindEligibleTechnicians",
 			fail: func(f *fakeStore) {
-				f.checkAvailability = func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) (bool, []uuid.UUID, []uuid.UUID, error) {
-					return false, nil, nil, errStore
+				f.findEligibleTechnicians = func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
+					return nil, errStore
 				}
 			},
-			wantCalls: []string{"GetDealership", "GetServiceType", "GetCustomer", "GetVehicle", "ListOperatingHours", "CheckAvailability"},
+			wantCalls: []string{"GetDealership", "GetServiceType", "GetCustomer", "GetVehicle", "ListOperatingHours", "FindEligibleTechnicians"},
+		},
+		{
+			name: "FindEligibleServiceBays",
+			fail: func(f *fakeStore) {
+				f.findEligibleServiceBays = func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
+					return nil, errStore
+				}
+			},
+			wantCalls: []string{"GetDealership", "GetServiceType", "GetCustomer", "GetVehicle", "ListOperatingHours", "FindEligibleTechnicians", "FindEligibleServiceBays"},
 		},
 	}
 
@@ -237,7 +248,8 @@ func TestBookingCreateAppointmentOutsideOperatingHours(t *testing.T) {
 	assert.Nil(t, resp)
 	assert.ErrorIs(t, err, model.ErrOutsideOperatingHours)
 	assert.Equal(t, []string{"GetDealership", "GetServiceType", "GetCustomer", "GetVehicle", "ListOperatingHours"}, store.calls)
-	assert.Zero(t, store.callsOf("CheckAvailability"))
+	assert.Zero(t, store.callsOf("FindEligibleTechnicians"))
+	assert.Zero(t, store.callsOf("FindEligibleServiceBays"))
 	assert.Zero(t, store.callsOf("CreateAppointment"))
 }
 
@@ -248,9 +260,9 @@ func TestBookingCreateAppointmentEligibilitySentinels(t *testing.T) {
 	tests := []struct {
 		// name is the subtest name.
 		name string
-		// techs is the technician list returned by the store's CheckAvailability.
+		// techs is the technician list returned by the store's FindEligibleTechnicians.
 		techs []uuid.UUID
-		// bays is the service bay list returned by the store's CheckAvailability.
+		// bays is the service bay list returned by the store's FindEligibleServiceBays.
 		bays []uuid.UUID
 		// wantErr is the sentinel the implementation returns for the combination.
 		wantErr error
@@ -290,8 +302,8 @@ func TestBookingCreateAppointmentEligibilitySentinels(t *testing.T) {
 }
 
 // TestBookingCreateAppointmentSuccess asserts the happy path: the first
-// candidate technician and bay are selected, the appointment and range string
-// are built from the request, and the response mirrors the created appointment.
+// candidate technician and bay are selected, the appointment is built from the
+// request, and the response mirrors the created appointment.
 func TestBookingCreateAppointmentSuccess(t *testing.T) {
 	fixture := newBookingFixture(t)
 	store := fixture.store(fixture.technicianIDs, fixture.bayIDs)
@@ -317,18 +329,13 @@ func TestBookingCreateAppointmentSuccess(t *testing.T) {
 	assert.True(t, call.appointment.EndTime.Equal(req.StartTime.Add(60*time.Minute)))
 	assert.False(t, call.appointment.CreatedAt.IsZero())
 
-	// The range string is a UTC half-open interval that round-trips.
-	assert.Equal(t, "[2026-12-15T08:00:00Z,2026-12-15T09:00:00Z)", call.timeRange)
-	require.True(t, strings.HasPrefix(call.timeRange, "["))
-	require.True(t, strings.HasSuffix(call.timeRange, ")"))
-	startStr, endStr, found := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(call.timeRange, "["), ")"), ",")
-	require.True(t, found)
-	parsedStart, err := time.Parse(time.RFC3339Nano, startStr)
-	require.NoError(t, err)
-	parsedEnd, err := time.Parse(time.RFC3339Nano, endStr)
-	require.NoError(t, err)
-	assert.Equal(t, req.StartTime.UTC(), parsedStart)
-	assert.Equal(t, req.StartTime.Add(60*time.Minute).UTC(), parsedEnd)
+	// The range formatting moved to the store, so the service must hand over
+	// the appointment itself: the request instants, which as UTC times are
+	// 08:00-09:00 on 2026-12-15.
+	assert.True(t, call.appointment.StartTime.Equal(req.StartTime))
+	assert.True(t, call.appointment.EndTime.Equal(req.StartTime.Add(60*time.Minute)))
+	assert.Equal(t, "2026-12-15T08:00:00Z", call.appointment.StartTime.UTC().Format(time.RFC3339Nano))
+	assert.Equal(t, "2026-12-15T09:00:00Z", call.appointment.EndTime.UTC().Format(time.RFC3339Nano))
 
 	// The response mirrors the created appointment and the selected pair.
 	assert.Equal(t, call.appointment.ID, resp.ID)
@@ -345,7 +352,7 @@ func TestBookingCreateAppointmentSuccess(t *testing.T) {
 	assert.Equal(t, call.appointment.CreatedAt, resp.CreatedAt)
 
 	assert.Equal(t,
-		[]string{"GetDealership", "GetServiceType", "GetCustomer", "GetVehicle", "ListOperatingHours", "CheckAvailability", "CreateAppointment"},
+		[]string{"GetDealership", "GetServiceType", "GetCustomer", "GetVehicle", "ListOperatingHours", "FindEligibleTechnicians", "FindEligibleServiceBays", "CreateAppointment"},
 		store.calls,
 	)
 }
@@ -377,7 +384,7 @@ func TestBookingCreateAppointmentConflictFallback(t *testing.T) {
 
 	t.Run("every pair conflicts", func(t *testing.T) {
 		store := fixture.store(techs, bays)
-		store.createAppointment = func(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID, timeRange string) error {
+		store.createAppointment = func(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID) error {
 			return model.ErrConflict
 		}
 
@@ -400,7 +407,7 @@ func TestBookingCreateAppointmentConflictFallback(t *testing.T) {
 
 	t.Run("second pair would succeed", func(t *testing.T) {
 		store := fixture.store(techs, bays)
-		store.createAppointment = func(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID, timeRange string) error {
+		store.createAppointment = func(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID) error {
 			if techID == techs[0] && bayID == bays[0] {
 				return model.ErrConflict
 			}
@@ -426,14 +433,17 @@ func TestBookingCreateAppointmentConflictFallback(t *testing.T) {
 		assert.Equal(t, store.createCalls[1].appointment.CreatedAt, resp.CreatedAt)
 		assert.NotEqual(t, store.createCalls[0].appointment.ID, resp.ID)
 		assert.Equal(t, "CONFIRMED", resp.Status)
-		// The window is computed once from the request and reused verbatim.
-		assert.Equal(t, store.createCalls[0].timeRange, store.createCalls[1].timeRange)
-		assert.Equal(t, "[2026-12-15T08:00:00Z,2026-12-15T09:00:00Z)", store.createCalls[1].timeRange)
+		// The window is computed once from the request and reused verbatim on
+		// every attempt: both calls carry identical appointment instants.
+		assert.True(t, store.createCalls[0].appointment.StartTime.Equal(store.createCalls[1].appointment.StartTime))
+		assert.True(t, store.createCalls[0].appointment.EndTime.Equal(store.createCalls[1].appointment.EndTime))
+		assert.True(t, store.createCalls[1].appointment.StartTime.Equal(fixture.start))
+		assert.True(t, store.createCalls[1].appointment.EndTime.Equal(fixture.end))
 	})
 
 	t.Run("conflict wrapped by the store is retried", func(t *testing.T) {
 		store := fixture.store(techs, bays)
-		store.createAppointment = func(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID, timeRange string) error {
+		store.createAppointment = func(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID) error {
 			// scheduler/store.go wraps the sentinel with context; the retry
 			// decision goes through errors.Is, not error identity.
 			if techID == techs[0] && bayID == bays[0] {
@@ -453,7 +463,7 @@ func TestBookingCreateAppointmentConflictFallback(t *testing.T) {
 	t.Run("non-conflict error aborts without retry", func(t *testing.T) {
 		boom := errors.New("boom")
 		store := fixture.store(techs, bays)
-		store.createAppointment = func(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID, timeRange string) error {
+		store.createAppointment = func(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID) error {
 			return boom
 		}
 
@@ -491,11 +501,13 @@ func TestBookingCheckAvailabilityOutsideHours(t *testing.T) {
 	assert.Equal(t, 60, resp.DurationMinutes)
 
 	assert.Equal(t, []string{"GetDealership", "GetServiceType", "ListOperatingHours"}, store.calls)
-	assert.Zero(t, store.callsOf("CheckAvailability"))
+	assert.Zero(t, store.callsOf("FindEligibleTechnicians"))
+	assert.Zero(t, store.callsOf("FindEligibleServiceBays"))
 }
 
 // TestBookingCheckAvailabilityReasons pins the reason string the service
-// derives from the store's availability verdict and candidate list lengths.
+// derives from the lengths of the candidate lists returned by the store's
+// eligibility lookups.
 func TestBookingCheckAvailabilityReasons(t *testing.T) {
 	technicianID := uuid.New()
 	bayID := uuid.New()
@@ -503,8 +515,6 @@ func TestBookingCheckAvailabilityReasons(t *testing.T) {
 	tests := []struct {
 		// name is the subtest name.
 		name string
-		// available is the flag returned by the store's CheckAvailability.
-		available bool
 		// techs is the technician list returned by the store.
 		techs []uuid.UUID
 		// bays is the service bay list returned by the store.
@@ -516,7 +526,6 @@ func TestBookingCheckAvailabilityReasons(t *testing.T) {
 	}{
 		{
 			name:          "available",
-			available:     true,
 			techs:         []uuid.UUID{technicianID},
 			bays:          []uuid.UUID{bayID},
 			wantAvailable: true,
@@ -524,7 +533,6 @@ func TestBookingCheckAvailabilityReasons(t *testing.T) {
 		},
 		{
 			name:          "no technicians and no bays",
-			available:     false,
 			techs:         nil,
 			bays:          nil,
 			wantAvailable: false,
@@ -532,7 +540,6 @@ func TestBookingCheckAvailabilityReasons(t *testing.T) {
 		},
 		{
 			name:          "no technicians",
-			available:     false,
 			techs:         nil,
 			bays:          []uuid.UUID{bayID},
 			wantAvailable: false,
@@ -540,7 +547,6 @@ func TestBookingCheckAvailabilityReasons(t *testing.T) {
 		},
 		{
 			name:          "no bays",
-			available:     false,
 			techs:         []uuid.UUID{technicianID},
 			bays:          nil,
 			wantAvailable: false,
@@ -552,9 +558,6 @@ func TestBookingCheckAvailabilityReasons(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture := newBookingFixture(t)
 			store := fixture.store(tt.techs, tt.bays)
-			store.checkAvailability = func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) (bool, []uuid.UUID, []uuid.UUID, error) {
-				return tt.available, tt.techs, tt.bays, nil
-			}
 
 			resp, err := NewBooking(store).CheckAvailability(context.Background(), fixture.checkRequest())
 			require.NoError(t, err)
@@ -564,7 +567,7 @@ func TestBookingCheckAvailabilityReasons(t *testing.T) {
 			assert.Equal(t, tt.techs, resp.CandidateTechnicians)
 			assert.Equal(t, tt.bays, resp.CandidateServiceBays)
 			assert.Equal(t,
-				[]string{"GetDealership", "GetServiceType", "ListOperatingHours", "CheckAvailability"},
+				[]string{"GetDealership", "GetServiceType", "ListOperatingHours", "FindEligibleTechnicians", "FindEligibleServiceBays"},
 				store.calls,
 			)
 		})
@@ -621,14 +624,24 @@ func TestBookingCheckAvailabilityErrors(t *testing.T) {
 			wantCalls: []string{"GetDealership", "GetServiceType", "ListOperatingHours"},
 		},
 		{
-			name: "store CheckAvailability error",
+			name: "store FindEligibleTechnicians error",
 			mutate: func(f *fakeStore) {
-				f.checkAvailability = func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) (bool, []uuid.UUID, []uuid.UUID, error) {
-					return false, nil, nil, errStore
+				f.findEligibleTechnicians = func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
+					return nil, errStore
 				}
 			},
 			wantErr:   errStore,
-			wantCalls: []string{"GetDealership", "GetServiceType", "ListOperatingHours", "CheckAvailability"},
+			wantCalls: []string{"GetDealership", "GetServiceType", "ListOperatingHours", "FindEligibleTechnicians"},
+		},
+		{
+			name: "store FindEligibleServiceBays error",
+			mutate: func(f *fakeStore) {
+				f.findEligibleServiceBays = func(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
+					return nil, errStore
+				}
+			},
+			wantErr:   errStore,
+			wantCalls: []string{"GetDealership", "GetServiceType", "ListOperatingHours", "FindEligibleTechnicians", "FindEligibleServiceBays"},
 		},
 	}
 

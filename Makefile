@@ -11,7 +11,7 @@ STEPS ?= 1
 
 .PHONY: all build lint test test-db clean \
 	db db-up db-down db-reset migrate-up migrate-down migrate-status migrate-version migrate-new help \
-	server harness openapi
+	server seed harness openapi
 
 all: lint build test
 
@@ -77,9 +77,13 @@ clean:
 server:   ## run the REST API
 	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/server
 
+# Seeding is explicit: the API server never writes the development data.
+seed: db-up  ## apply migrations and seed the development data
+	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/seed
+
 # Go owns the whole gate: build the server, pick a free loopback port, wait for
 # /health, run the eight scenarios, and shut the server down again.
-harness: db-up  ## build, start, run the eight scenarios, and stop the server
+harness: db-up seed  ## build, start, run the eight scenarios, and stop the server
 	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/harness
 
 openapi:  ## regenerate the OpenAPI document
@@ -89,6 +93,7 @@ openapi:  ## regenerate the OpenAPI document
 help:
 	@echo "make build            compile every package"
 	@echo "make server           run the REST API"
+	@echo "make seed             apply migrations and seed the development data"
 	@echo "make harness          build, start, run the eight scenarios, and stop the server"
 	@echo "make openapi          regenerate openapi/openapi.json from the routes"
 	@echo "make lint             format, tidy modules, and vet"

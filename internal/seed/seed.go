@@ -1,4 +1,8 @@
-package scheduler
+// Package seed holds the fixed identifiers and the master-data seeding routine
+// used by the development database and the scheduler's tests. It is a client of
+// scheduler/model and the db helpers only, so tooling and HTTP clients can use
+// the seed data without importing the scheduler's composition root.
+package seed
 
 import (
 	"context"

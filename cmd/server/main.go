@@ -59,11 +59,6 @@ func main() {
 
 	provider := dbprovider.New(gormDB)
 
-	logger.Info().Msg("seeding initial database data")
-	if err := scheduler.SeedData(ctx, &provider); err != nil {
-		logger.Fatal().Err(err).Msg("failed to seed database")
-	}
-
 	store := scheduler.NewGormStore(&provider)
 	svc := service.NewBooking(store)
 

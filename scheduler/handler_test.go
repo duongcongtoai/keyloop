@@ -25,6 +25,7 @@ import (
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
 	"github.com/duongcongtoai/helper/db/migrate"
 	dbtest "github.com/duongcongtoai/helper/db/test"
+	"github.com/duongcongtoai/helper/internal/seed"
 	"github.com/duongcongtoai/helper/scheduler/model"
 	"github.com/duongcongtoai/helper/scheduler/service"
 )
@@ -58,7 +59,7 @@ func setupTestServer(t *testing.T) (*httptest.Server, dbprovider.GormDB) {
 	require.NoError(t, db.Unscoped().Where("1 = 1").Delete(&model.ResourceAllocation{}).Error)
 	require.NoError(t, db.Unscoped().Where("1 = 1").Delete(&model.Appointment{}).Error)
 
-	err = SeedData(ctx, &provider)
+	err = seed.SeedData(ctx, &provider)
 	require.NoError(t, err)
 
 	store := NewGormStore(&provider)
@@ -115,8 +116,8 @@ func TestHarnessScenarios(t *testing.T) {
 
 	t.Run("Scenario 3: Real-time availability check", func(t *testing.T) {
 		v := url.Values{}
-		v.Set("dealershipId", SeedDealershipID.String())
-		v.Set("serviceTypeId", SeedServiceTypeOilChangeID.String())
+		v.Set("dealershipId", seed.SeedDealershipID.String())
+		v.Set("serviceTypeId", seed.SeedServiceTypeOilChangeID.String())
 		v.Set("startTime", startTimeStr)
 		availURL := fmt.Sprintf("%s/availability?%s", baseURL, v.Encode())
 		resp, err := client.Get(availURL)
@@ -133,10 +134,10 @@ func TestHarnessScenarios(t *testing.T) {
 
 	t.Run("Scenario 4: Resource-constrained appointment booking", func(t *testing.T) {
 		reqBody := service.CreateAppointmentRequest{
-			DealershipID:  SeedDealershipID,
-			CustomerID:    SeedCustomerID,
-			VehicleID:     SeedVehicle1ID,
-			ServiceTypeID: SeedServiceTypeOilChangeID,
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle1ID,
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 			StartTime:     futureTime,
 		}
 		bodyBytes, err := json.Marshal(reqBody)
@@ -150,8 +151,8 @@ func TestHarnessScenarios(t *testing.T) {
 		var appt service.AppointmentResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&appt))
 		assert.NotEqual(t, uuid.Nil, appt.ID)
-		assert.Equal(t, SeedCustomerID, appt.CustomerID)
-		assert.Equal(t, SeedVehicle1ID, appt.VehicleID)
+		assert.Equal(t, seed.SeedCustomerID, appt.CustomerID)
+		assert.Equal(t, seed.SeedVehicle1ID, appt.VehicleID)
 		assert.NotEqual(t, uuid.Nil, appt.Resources.TechnicianID)
 		assert.NotEqual(t, uuid.Nil, appt.Resources.ServiceBayID)
 		assert.Equal(t, "CONFIRMED", appt.Status)
@@ -174,7 +175,7 @@ func TestHarnessScenarios(t *testing.T) {
 		assert.NotEqual(t, uuid.Nil, appt.Resources.ServiceBayID)
 
 		vList := url.Values{}
-		vList.Set("customerId", SeedCustomerID.String())
+		vList.Set("customerId", seed.SeedCustomerID.String())
 		respList, err := client.Get(baseURL + "/appointments?" + vList.Encode())
 		require.NoError(t, err)
 		defer respList.Body.Close()
@@ -201,10 +202,10 @@ func TestHarnessScenarios(t *testing.T) {
 		conflictTime := getNextWeekdayAtHour(time.Now(), time.Wednesday, 11)
 
 		reqBody := service.CreateAppointmentRequest{
-			DealershipID:  SeedDealershipID,
-			CustomerID:    SeedCustomerID,
-			VehicleID:     SeedVehicle1ID,
-			ServiceTypeID: SeedServiceTypeOilChangeID,
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle1ID,
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 			StartTime:     conflictTime,
 		}
 
@@ -245,10 +246,10 @@ func TestHarnessScenarios(t *testing.T) {
 	t.Run("Scenario 7: Business rule enforcement", func(t *testing.T) {
 		futureTimeMismatch := getNextWeekdayAtHour(time.Now(), time.Thursday, 14)
 		reqBodyMismatch := service.CreateAppointmentRequest{
-			DealershipID:  SeedDealershipID,
-			CustomerID:    SeedCustomerID,
-			VehicleID:     SeedVehicle2ID, // belongs to Customer2
-			ServiceTypeID: SeedServiceTypeOilChangeID,
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle2ID, // belongs to Customer2
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 			StartTime:     futureTimeMismatch,
 		}
 		bBytes, _ := json.Marshal(reqBodyMismatch)
@@ -259,10 +260,10 @@ func TestHarnessScenarios(t *testing.T) {
 
 		sundayTime := getNextWeekdayAtHour(time.Now(), time.Sunday, 2)
 		reqBodyOutside := service.CreateAppointmentRequest{
-			DealershipID:  SeedDealershipID,
-			CustomerID:    SeedCustomerID,
-			VehicleID:     SeedVehicle1ID,
-			ServiceTypeID: SeedServiceTypeOilChangeID,
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle1ID,
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 			StartTime:     sundayTime,
 		}
 		bBytes2, _ := json.Marshal(reqBodyOutside)
@@ -283,10 +284,10 @@ func TestHarnessScenarios(t *testing.T) {
 		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 		reqBody := service.CreateAppointmentRequest{
-			DealershipID:  SeedDealershipID,
-			CustomerID:    SeedCustomerID,
-			VehicleID:     SeedVehicle1ID,
-			ServiceTypeID: SeedServiceTypeOilChangeID,
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle1ID,
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 			StartTime:     futureTime,
 		}
 		bodyBytes, err := json.Marshal(reqBody)
@@ -304,7 +305,8 @@ func TestHarnessScenarios(t *testing.T) {
 // of which router serves them: an empty list serialises as [] and never null, an
 // empty optional filter is ignored rather than rejected, cancellation answers 204
 // with no body and no content type, and re-cancelling an already-cancelled
-// appointment answers 404 with the legacy {"error": "..."} body.
+// appointment is idempotent and answers that same 204; 404 is reserved for an
+// unknown id.
 func TestEmptyListAndCancelContract(t *testing.T) {
 	ts, _ := setupTestServer(t)
 	client := ts.Client()
@@ -333,10 +335,10 @@ func TestEmptyListAndCancelContract(t *testing.T) {
 	// Technicians and service bays only work Monday to Friday, so the slot has to
 	// land on a weekday or the create answers 409.
 	reqBody := service.CreateAppointmentRequest{
-		DealershipID:  SeedDealershipID,
-		CustomerID:    SeedCustomerID,
-		VehicleID:     SeedVehicle1ID,
-		ServiceTypeID: SeedServiceTypeOilChangeID,
+		DealershipID:  seed.SeedDealershipID,
+		CustomerID:    seed.SeedCustomerID,
+		VehicleID:     seed.SeedVehicle1ID,
+		ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 		StartTime:     getNextWeekdayAtHour(time.Now(), time.Tuesday, 15),
 	}
 	reqBytes, err := json.Marshal(reqBody)
@@ -373,22 +375,22 @@ func TestEmptyListAndCancelContract(t *testing.T) {
 		assert.Empty(t, resp.Header.Get("Content-Type"), "a 204 response declares no content type")
 	})
 
-	// Re-cancelling answers 404 with the legacy body. store.CancelAppointment
-	// guards its UPDATE with "status != 'CANCELLED'", so the second call affects
-	// no rows and reports model.ErrNotFound. That is domain behaviour reached
-	// through the same service method the deleted net/http handler called, not a
-	// routing artifact of Huma, so it must survive the migration untouched. The
-	// POST alias shares the PATCH handler.
-	t.Run("re-cancel answers 404 legacy json", func(t *testing.T) {
+	// Cancellation is idempotent, so re-cancelling answers 204 exactly like the
+	// first cancel: no body and no content type. store.CancelAppointment guards
+	// its UPDATE only on the id, never on "status != 'CANCELLED'", so the second
+	// call still affects the row and reports no error. 404 stays reserved for an
+	// unknown id. That is domain behaviour reached through the same service method
+	// the deleted net/http handler called, not a routing artifact of Huma, so it
+	// must survive the migration untouched. The POST alias shares the PATCH
+	// handler.
+	t.Run("re-cancel is idempotent and answers 204", func(t *testing.T) {
 		resp := cancel(t, http.MethodPost)
 
-		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-
-		var body map[string]any
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-		assert.Contains(t, body, "error")
-		assert.NotContains(t, body, "title", "domain errors must not use the problem+json model")
+		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Empty(t, body, "a 204 response must carry no body")
+		assert.Empty(t, resp.Header.Get("Content-Type"), "a 204 response declares no content type")
 	})
 }
 
@@ -405,10 +407,10 @@ func TestCreateAppointmentHumaContract(t *testing.T) {
 
 	newValidRequest := func(weekday time.Weekday, hour int) service.CreateAppointmentRequest {
 		return service.CreateAppointmentRequest{
-			DealershipID:  SeedDealershipID,
-			CustomerID:    SeedCustomerID,
-			VehicleID:     SeedVehicle1ID,
-			ServiceTypeID: SeedServiceTypeOilChangeID,
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle1ID,
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 			StartTime:     getNextWeekdayAtHour(time.Now(), weekday, hour),
 		}
 	}
@@ -461,7 +463,7 @@ func TestCreateAppointmentHumaContract(t *testing.T) {
 	t.Run("malformed uuid body string answers 400", func(t *testing.T) {
 		body := fmt.Sprintf(
 			`{"customerId":"not-a-uuid","vehicleId":"%s","dealershipId":"%s","serviceTypeId":"%s","startTime":"%s"}`,
-			SeedVehicle1ID, SeedDealershipID, SeedServiceTypeOilChangeID,
+			seed.SeedVehicle1ID, seed.SeedDealershipID, seed.SeedServiceTypeOilChangeID,
 			getNextWeekdayAtHour(time.Now(), time.Tuesday, 12).Format(time.RFC3339))
 
 		resp, err := client.Post(baseURL+"/appointments", "application/json", strings.NewReader(body))
@@ -473,7 +475,7 @@ func TestCreateAppointmentHumaContract(t *testing.T) {
 
 	t.Run("business rule rejection answers 422 legacy json", func(t *testing.T) {
 		mismatch := newValidRequest(time.Thursday, 14)
-		mismatch.VehicleID = SeedVehicle2ID // belongs to SeedCustomer2
+		mismatch.VehicleID = seed.SeedVehicle2ID // belongs to seed.SeedCustomer2
 		reqBytes, err := json.Marshal(mismatch)
 		require.NoError(t, err)
 

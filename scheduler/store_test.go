@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
 	"github.com/duongcongtoai/helper/db/migrate"
 	dbtest "github.com/duongcongtoai/helper/db/test"
+	"github.com/duongcongtoai/helper/internal/seed"
 	"github.com/duongcongtoai/helper/scheduler/model"
 )
 
@@ -110,7 +112,7 @@ func windowDate(t *testing.T, w model.ScheduleWindow, offsetDays int) string {
 // dealership plus the one-hour window every case queries with. It removes the
 // fixture rows both before the dealership is created and in t.Cleanup, so each
 // case starts from an empty dealership and the file is rerunnable against a single
-// long-lived database. The seeded master data is left in place: SeedData is
+// long-lived database. The seeded master data is left in place: seed.SeedData is
 // idempotent and shared with the HTTP tests.
 func newStoreFixture(t *testing.T) *storeFixture {
 	t.Helper()
@@ -135,7 +137,7 @@ func newStoreFixture(t *testing.T) *storeFixture {
 	require.NoError(t, migrate.Up(ctx, sqlDB))
 
 	provider := dbprovider.New(gormDB)
-	require.NoError(t, SeedData(ctx, &provider))
+	require.NoError(t, seed.SeedData(ctx, &provider))
 
 	f := &storeFixture{
 		t:      t,
@@ -291,7 +293,7 @@ func (f *storeFixture) createResource(t *testing.T, resourceType string, spec re
 		// session timezone conversion can move the stored calendar date.
 		require.NoError(t, db.Exec(
 			`INSERT INTO technician_qualifications (technician_id, service_type_id, valid_until) VALUES (?, ?, ?)`,
-			id, SeedServiceTypeOilChangeID, nullableDate(spec.validUntil),
+			id, seed.SeedServiceTypeOilChangeID, nullableDate(spec.validUntil),
 		).Error)
 		for i := 0; i < shiftRows; i++ {
 			require.NoError(t, db.Create(&model.TechnicianWorkSchedule{
@@ -310,7 +312,7 @@ func (f *storeFixture) createResource(t *testing.T, resourceType string, spec re
 		}).Error)
 		require.NoError(t, db.Create(&model.ServiceBayServiceType{
 			ServiceBayID:  id,
-			ServiceTypeID: SeedServiceTypeOilChangeID,
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 		}).Error)
 		for i := 0; i < shiftRows; i++ {
 			require.NoError(t, db.Create(&model.ServiceBayWorkSchedule{
@@ -378,7 +380,7 @@ func (f *storeFixture) createAllocation(t *testing.T, resourceID uuid.UUID, stat
 		`INSERT INTO appointments
 			(id, customer_id, vehicle_id, dealership_id, service_type_id, start_time, end_time, duration_minutes, status)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED')`,
-		apptID, SeedCustomerID, SeedVehicle1ID, f.dealershipID, SeedServiceTypeOilChangeID,
+		apptID, seed.SeedCustomerID, seed.SeedVehicle1ID, f.dealershipID, seed.SeedServiceTypeOilChangeID,
 		p.start.UTC().Format(time.RFC3339Nano), p.end.UTC().Format(time.RFC3339Nano), minutes,
 	).Error)
 	require.NoError(t, db.Exec(
@@ -396,9 +398,9 @@ func (f *storeFixture) find(t *testing.T, resourceType string) []uuid.UUID {
 	var err error
 	switch resourceType {
 	case "TECHNICIAN":
-		ids, err = f.store.FindEligibleTechnicians(f.ctx, f.dealershipID, SeedServiceTypeOilChangeID, f.window)
+		ids, err = f.store.FindEligibleTechnicians(f.ctx, f.dealershipID, seed.SeedServiceTypeOilChangeID, f.window)
 	case "SERVICE_BAY":
-		ids, err = f.store.FindEligibleServiceBays(f.ctx, f.dealershipID, SeedServiceTypeOilChangeID, f.window)
+		ids, err = f.store.FindEligibleServiceBays(f.ctx, f.dealershipID, seed.SeedServiceTypeOilChangeID, f.window)
 	default:
 		t.Fatalf("unknown resource type %q", resourceType)
 	}
@@ -411,10 +413,10 @@ func (f *storeFixture) find(t *testing.T, resourceType string) []uuid.UUID {
 func (f *storeFixture) newAppointment() model.Appointment {
 	return model.Appointment{
 		ID:              uuid.New(),
-		CustomerID:      SeedCustomerID,
-		VehicleID:       SeedVehicle1ID,
+		CustomerID:      seed.SeedCustomerID,
+		VehicleID:       seed.SeedVehicle1ID,
 		DealershipID:    f.dealershipID,
-		ServiceTypeID:   SeedServiceTypeOilChangeID,
+		ServiceTypeID:   seed.SeedServiceTypeOilChangeID,
 		StartTime:       f.window.Start,
 		EndTime:         f.window.End,
 		DurationMinutes: int(f.window.End.Sub(f.window.Start) / time.Minute),
@@ -725,13 +727,12 @@ func TestStoreCreateAppointmentConflict(t *testing.T) {
 			altTech := f.createResource(t, "TECHNICIAN", baselineSpec())
 			altBay := f.createResource(t, "SERVICE_BAY", baselineSpec())
 
-			timeRange := period{start: f.window.Start, end: f.window.End}.rangeLiteral()
 			winner := f.newAppointment()
-			require.NoError(t, f.store.CreateAppointment(f.ctx, winner, winnerTech, winnerBay, timeRange))
+			require.NoError(t, f.store.CreateAppointment(f.ctx, winner, winnerTech, winnerBay))
 
 			loserTech, loserBay := tc.reuse(winnerTech, winnerBay, altTech, altBay)
 			loser := f.newAppointment()
-			err := f.store.CreateAppointment(f.ctx, loser, loserTech, loserBay, timeRange)
+			err := f.store.CreateAppointment(f.ctx, loser, loserTech, loserBay)
 			require.Error(t, err, "re-booking a resource over the same range must fail")
 			assert.True(t, errors.Is(err, model.ErrConflict),
 				"SQLSTATE 23P01 must map to model.ErrConflict, got: %v", err)
@@ -763,7 +764,7 @@ func TestStoreCreateAppointmentConflict(t *testing.T) {
 
 // TestStoreCreateAppointmentWritesAllocations pins the happy path: one
 // appointment row and exactly two ACTIVE allocations, one per resource kind,
-// sharing the single time_range the caller passed in.
+// sharing the single time_range the store derives from the appointment window.
 func TestStoreCreateAppointmentWritesAllocations(t *testing.T) {
 	f := newStoreFixture(t)
 	techID := f.createResource(t, "TECHNICIAN", baselineSpec())
@@ -771,9 +772,8 @@ func TestStoreCreateAppointmentWritesAllocations(t *testing.T) {
 	otherTechID := f.createResource(t, "TECHNICIAN", baselineSpec())
 	otherBayID := f.createResource(t, "SERVICE_BAY", baselineSpec())
 
-	timeRange := period{start: f.window.Start, end: f.window.End}.rangeLiteral()
 	first := f.newAppointment()
-	require.NoError(t, f.store.CreateAppointment(f.ctx, first, techID, bayID, timeRange))
+	require.NoError(t, f.store.CreateAppointment(f.ctx, first, techID, bayID))
 
 	appt, allocations, err := f.store.GetAppointment(f.ctx, first.ID)
 	require.NoError(t, err)
@@ -786,7 +786,7 @@ func TestStoreCreateAppointmentWritesAllocations(t *testing.T) {
 	require.Len(t, allocations, 2, "one booking locks exactly two resources")
 	// PostgreSQL normalises a range's text form on read, so the shared-range
 	// contract is asserted between the two rows; the SQL check below proves the
-	// stored range is exactly the caller's window.
+	// stored range is exactly the appointment's window.
 	seen := map[string]uuid.UUID{}
 	for _, alloc := range allocations {
 		assert.Equal(t, first.ID, alloc.AppointmentID)
@@ -809,26 +809,188 @@ func TestStoreCreateAppointmentWritesAllocations(t *testing.T) {
 	require.NoError(t, f.db().Table("appointments").Where("dealership_id = ?", f.dealershipID).Count(&appointments).Error)
 	assert.Equal(t, int64(1), appointments, "exactly one appointment row is written")
 
-	// The constraint is per resource: a disjoint pair over the identical range
-	// must still book, which is what proves the conflict above came from the
-	// reused resource and not from the range alone.
+	// The constraint is per resource: a disjoint pair over the same appointment
+	// window must still book, which is what proves the conflict above came from
+	// the reused resource and not from the range alone.
 	second := f.newAppointment()
-	require.NoError(t, f.store.CreateAppointment(f.ctx, second, otherTechID, otherBayID, timeRange))
+	require.NoError(t, f.store.CreateAppointment(f.ctx, second, otherTechID, otherBayID))
 }
 
-// TestStoreCheckAvailabilityHonoursUnavailability shows the two fixes reach the
-// composite query the booking service uses: a technician on leave makes the slot
-// unbookable for technicians while leaving the bay side untouched.
-func TestStoreCheckAvailabilityHonoursUnavailability(t *testing.T) {
+// TestStoreFindEligibleHonoursUnavailability shows the two unavailability fixes
+// reach the eligibility queries the booking service now composes into its
+// availability rule: a technician on leave drops out of the technician
+// candidates, which makes the slot unbookable because no technician remains,
+// while the bay side is untouched.
+func TestStoreFindEligibleHonoursUnavailability(t *testing.T) {
 	f := newStoreFixture(t)
 	techID := f.createResource(t, "TECHNICIAN", withUnavailability(baselineSpec(), period{
 		start: f.window.Start.Add(time.Minute), end: f.window.End.Add(-time.Minute),
 	}))
 	bayID := f.createResource(t, "SERVICE_BAY", baselineSpec())
 
-	available, techIDs, bayIDs, err := f.store.CheckAvailability(f.ctx, f.dealershipID, SeedServiceTypeOilChangeID, f.window)
+	// The isolated dealership holds exactly the on-leave technician, so the
+	// technician query must come back with nobody: the service derives
+	// available=false from this empty list.
+	techIDs, err := f.store.FindEligibleTechnicians(f.ctx, f.dealershipID, seed.SeedServiceTypeOilChangeID, f.window)
 	require.NoError(t, err)
-	assert.False(t, available, "a slot with no eligible technician is not available")
 	assert.NotContains(t, techIDs, techID)
+	assert.Empty(t, techIDs, "a slot whose only technician is on leave has no eligible technicians")
+
+	// The leave only covers the technician: bay eligibility is unchanged, so
+	// the composite rule fails on the technician side alone.
+	bayIDs, err := f.store.FindEligibleServiceBays(f.ctx, f.dealershipID, seed.SeedServiceTypeOilChangeID, f.window)
+	require.NoError(t, err)
 	assert.Contains(t, bayIDs, bayID)
+}
+
+// allocationRangeRow is one resource_allocations row as PostgreSQL renders it,
+// alongside a reference range built from the appointment's own timestamptz
+// bounds in the same session.
+type allocationRangeRow struct {
+	// ResourceID is the technician or bay the allocation locks.
+	ResourceID uuid.UUID `gorm:"column:resource_id"`
+	// Stored is the persisted time_range in PostgreSQL's text form.
+	Stored string `gorm:"column:stored"`
+	// Expected is PostgreSQL's own rendering of [start_time,end_time) for the
+	// appointment the allocation belongs to.
+	Expected string `gorm:"column:expected"`
+}
+
+// TestStoreCreateAppointmentPersistsTimeRange pins the adapter's range
+// conversion: CreateAppointment must persist, for both resources, a time_range
+// equal to the half-open [start,end) range of the appointment's StartTime and
+// EndTime. Both sides of the comparison are read back as PostgreSQL text from
+// the same session — the stored range and a reference tstzrange composed from
+// the appointment row — so the formatting is proven against Postgres's
+// normalisation of timestamptz ranges rather than against a Go string, and the
+// bracket characters pin lower-inclusive, upper-exclusive bounds.
+func TestStoreCreateAppointmentPersistsTimeRange(t *testing.T) {
+	f := newStoreFixture(t)
+	techID := f.createResource(t, "TECHNICIAN", baselineSpec())
+	bayID := f.createResource(t, "SERVICE_BAY", baselineSpec())
+
+	appt := f.newAppointment()
+	require.NoError(t, f.store.CreateAppointment(f.ctx, appt, techID, bayID))
+
+	var rows []allocationRangeRow
+	require.NoError(t, f.db().Raw(
+		`SELECT ra.resource_id, ra.time_range::text AS stored,
+		        tstzrange(a.start_time, a.end_time, '[)')::text AS expected
+		 FROM resource_allocations ra
+		 JOIN appointments a ON a.id = ra.appointment_id
+		 WHERE ra.appointment_id = ?
+		 ORDER BY ra.resource_id`,
+		appt.ID,
+	).Scan(&rows).Error)
+	require.Len(t, rows, 2, "one booking locks exactly two resources")
+	// ORDER BY resource_id sorts by uuid bytes, not by kind, so the pair is
+	// matched without assuming which row comes first.
+	assert.ElementsMatch(t, []uuid.UUID{techID, bayID}, []uuid.UUID{rows[0].ResourceID, rows[1].ResourceID})
+
+	for _, row := range rows {
+		require.NotEmpty(t, row.Stored, "time_range must not read back empty")
+		assert.Equal(t, row.Expected, row.Stored,
+			"resource %s must hold the appointment's [start,end) range", row.ResourceID)
+		assert.True(t, strings.HasPrefix(row.Stored, "["), "the range must be lower-inclusive, got %q", row.Stored)
+		assert.True(t, strings.HasSuffix(row.Stored, ")"), "the range must be upper-exclusive, got %q", row.Stored)
+	}
+}
+
+// countByStatus returns how many rows scoped by where hold each status value, for
+// the given model table. Comparing the whole map proves both directions at once:
+// the rows moved to the expected status and no row was left in another one.
+func (f *storeFixture) countByStatus(t *testing.T, rowModel any, where string, args ...any) map[string]int64 {
+	t.Helper()
+
+	// total avoids ROWS, a PostgreSQL keyword, as the aggregate's column name.
+	type statusRow struct {
+		Status string `gorm:"column:status"`
+		Total  int64  `gorm:"column:total"`
+	}
+
+	var rows []statusRow
+	err := f.db().Model(rowModel).
+		Select("status, count(*) AS total").
+		Where(where, args...).
+		Group("status").
+		Scan(&rows).Error
+	require.NoError(t, err)
+
+	counts := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		counts[row.Status] = row.Total
+	}
+	return counts
+}
+
+// TestStoreCancelAppointment pins the cancellation contract the store owns: only
+// an unknown id is model.ErrNotFound, which the handler turns into 404, while
+// cancelling an already-cancelled appointment succeeds, so a repeated cancel
+// answers 204 instead. Every call leaves exactly one CANCELLED appointment row and
+// its allocations CANCELLED, which is also what releases the resources.
+func TestStoreCancelAppointment(t *testing.T) {
+	tests := []struct {
+		// name describes how the appointment is cancelled.
+		name string
+		// unknown cancels an id no appointment row holds.
+		unknown bool
+		// cancels is how many times CancelAppointment is called in a row.
+		cancels int
+	}{
+		{name: "an unknown id reports ErrNotFound", unknown: true, cancels: 1},
+		{name: "the first cancel moves the appointment and both allocations to CANCELLED", cancels: 1},
+		{name: "a repeated cancel is idempotent", cancels: 3},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStoreFixture(t)
+
+			var techID, bayID uuid.UUID
+			id := uuid.New()
+			if !tc.unknown {
+				techID = f.createResource(t, "TECHNICIAN", baselineSpec())
+				bayID = f.createResource(t, "SERVICE_BAY", baselineSpec())
+				appt := f.newAppointment()
+				require.NoError(t, f.store.CreateAppointment(f.ctx, appt, techID, bayID))
+				id = appt.ID
+
+				// Nothing is cancelled yet, and the live allocations make both
+				// resources ineligible for the same window.
+				assert.Equal(t, map[string]int64{"CONFIRMED": 1}, f.countByStatus(t, &model.Appointment{}, "id = ?", id))
+				assert.Equal(t, map[string]int64{"ACTIVE": 2}, f.countByStatus(t, &model.ResourceAllocation{}, "appointment_id = ?", id))
+				assert.NotContains(t, f.find(t, "TECHNICIAN"), techID)
+				assert.NotContains(t, f.find(t, "SERVICE_BAY"), bayID)
+			}
+
+			for call := 1; call <= tc.cancels; call++ {
+				err := f.store.CancelAppointment(f.ctx, id)
+				if tc.unknown {
+					require.Error(t, err, "call %d must fail for an unknown id", call)
+					assert.True(t, errors.Is(err, model.ErrNotFound),
+						"an unknown id must stay ErrNotFound, got: %v", err)
+					assert.Equal(t, fmt.Sprintf("appointment %s: %s", id, model.ErrNotFound), err.Error())
+
+					var statusErr *legacyError
+					require.True(t, errors.As(mapError(err), &statusErr))
+					assert.Equal(t, http.StatusNotFound, statusErr.status,
+						"404 stays reserved for an unknown id")
+					continue
+				}
+				require.NoError(t, err, "call %d must succeed", call)
+			}
+
+			if tc.unknown {
+				assert.Empty(t, f.countByStatus(t, &model.Appointment{}, "id = ?", id))
+				return
+			}
+
+			// After every call the rows hold one status each: the repeat cancel
+			// changed nothing, because the UPDATE assigns the value already stored.
+			assert.Equal(t, map[string]int64{"CANCELLED": 1}, f.countByStatus(t, &model.Appointment{}, "id = ?", id))
+			assert.Equal(t, map[string]int64{"CANCELLED": 2}, f.countByStatus(t, &model.ResourceAllocation{}, "appointment_id = ?", id))
+			assert.Contains(t, f.find(t, "TECHNICIAN"), techID, "the technician is free again")
+			assert.Contains(t, f.find(t, "SERVICE_BAY"), bayID, "the service bay is free again")
+		})
+	}
 }

@@ -16,7 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/duongcongtoai/helper/scheduler"
+	"github.com/duongcongtoai/helper/internal/seed"
 	"github.com/duongcongtoai/helper/scheduler/service"
 )
 
@@ -115,7 +115,7 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 
 			// Check availability via GET /availability
 			v := url.Values{}
-			v.Set("dealershipId", scheduler.SeedDealershipID.String())
+			v.Set("dealershipId", seed.SeedDealershipID.String())
 			v.Set("serviceTypeId", serviceTypeID.String())
 			v.Set("startTime", candidate.Format(time.RFC3339))
 
@@ -221,13 +221,13 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 	})
 
 	// Shared slot for 3, 4, 5
-	baseSlot := allocateFreeSlot(scheduler.SeedServiceTypeOilChangeID)
+	baseSlot := allocateFreeSlot(seed.SeedServiceTypeOilChangeID)
 
 	// 3. GET /availability -> 200 with available: true and non-empty candidateTechnicians / candidateServiceBays
 	run("3. Availability Check", func() (bool, string) {
 		v := url.Values{}
-		v.Set("dealershipId", scheduler.SeedDealershipID.String())
-		v.Set("serviceTypeId", scheduler.SeedServiceTypeOilChangeID.String())
+		v.Set("dealershipId", seed.SeedDealershipID.String())
+		v.Set("serviceTypeId", seed.SeedServiceTypeOilChangeID.String())
 		v.Set("startTime", baseSlot.Format(time.RFC3339))
 
 		reqURL := fmt.Sprintf("%s/availability?%s", baseURL, v.Encode())
@@ -258,10 +258,10 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 	// 4. POST /appointments -> 201; response has non-nil id, status == "CONFIRMED", non-nil resource assignments
 	run("4. Create Appointment", func() (bool, string) {
 		createReq := service.CreateAppointmentRequest{
-			DealershipID:  scheduler.SeedDealershipID,
-			CustomerID:    scheduler.SeedCustomerID,
-			VehicleID:     scheduler.SeedVehicle1ID,
-			ServiceTypeID: scheduler.SeedServiceTypeOilChangeID,
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle1ID,
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 			StartTime:     baseSlot,
 		}
 
@@ -311,7 +311,7 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 
 		// List by customerId
 		vList := url.Values{}
-		vList.Set("customerId", scheduler.SeedCustomerID.String())
+		vList.Set("customerId", seed.SeedCustomerID.String())
 		respList, err := client.Get(baseURL + "/appointments?" + vList.Encode())
 		if err != nil {
 			return false, fmt.Sprintf("list appointments error: %v", err)
@@ -342,12 +342,12 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 
 	// 6. Concurrency: fire 2 simultaneous POST /appointments for the same slot with sync.WaitGroup -> exactly one 201 and one 409
 	run("6. Concurrent Booking Conflict", func() (bool, string) {
-		concurSlot := allocateFreeSlot(scheduler.SeedServiceTypeOilChangeID, baseSlot)
+		concurSlot := allocateFreeSlot(seed.SeedServiceTypeOilChangeID, baseSlot)
 		createReq := service.CreateAppointmentRequest{
-			DealershipID:  scheduler.SeedDealershipID,
-			CustomerID:    scheduler.SeedCustomerID,
-			VehicleID:     scheduler.SeedVehicle1ID,
-			ServiceTypeID: scheduler.SeedServiceTypeOilChangeID,
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle1ID,
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 			StartTime:     concurSlot,
 		}
 		bodyBytes, _ := json.Marshal(createReq)
@@ -393,11 +393,11 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 	run("7. Business Rules Validation", func() (bool, string) {
 		// Test A: Wrong vehicle (SeedVehicle2ID belongs to SeedCustomer2ID, but request specifies SeedCustomerID)
 		wrongVehicleReq := service.CreateAppointmentRequest{
-			DealershipID:  scheduler.SeedDealershipID,
-			CustomerID:    scheduler.SeedCustomerID,
-			VehicleID:     scheduler.SeedVehicle2ID, // mismatch!
-			ServiceTypeID: scheduler.SeedServiceTypeOilChangeID,
-			StartTime:     allocateFreeSlot(scheduler.SeedServiceTypeOilChangeID),
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle2ID, // mismatch!
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
+			StartTime:     allocateFreeSlot(seed.SeedServiceTypeOilChangeID),
 		}
 		bodyBytes, _ := json.Marshal(wrongVehicleReq)
 		respA, err := client.Post(baseURL+"/appointments", "application/json", bytes.NewReader(bodyBytes))
@@ -416,10 +416,10 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 			target = target.Add(24 * time.Hour)
 		}
 		outOfHoursReq := service.CreateAppointmentRequest{
-			DealershipID:  scheduler.SeedDealershipID,
-			CustomerID:    scheduler.SeedCustomerID,
-			VehicleID:     scheduler.SeedVehicle1ID,
-			ServiceTypeID: scheduler.SeedServiceTypeOilChangeID,
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle1ID,
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 			StartTime:     target,
 		}
 		bodyBytes, _ = json.Marshal(outOfHoursReq)
@@ -437,12 +437,12 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 
 	// 8. Cancellation & Re-booking: cancel appointment, then re-book exact same slot -> 201
 	run("8. Cancellation & Resource Release", func() (bool, string) {
-		cancelSlot := allocateFreeSlot(scheduler.SeedServiceTypeOilChangeID)
+		cancelSlot := allocateFreeSlot(seed.SeedServiceTypeOilChangeID)
 		bookReq := service.CreateAppointmentRequest{
-			DealershipID:  scheduler.SeedDealershipID,
-			CustomerID:    scheduler.SeedCustomerID,
-			VehicleID:     scheduler.SeedVehicle1ID,
-			ServiceTypeID: scheduler.SeedServiceTypeOilChangeID,
+			DealershipID:  seed.SeedDealershipID,
+			CustomerID:    seed.SeedCustomerID,
+			VehicleID:     seed.SeedVehicle1ID,
+			ServiceTypeID: seed.SeedServiceTypeOilChangeID,
 			StartTime:     cancelSlot,
 		}
 

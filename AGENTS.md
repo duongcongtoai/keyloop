@@ -15,8 +15,12 @@ See `docs/patterns.md` §1.
 ones. Never run `go test ...` directly; use `make test` or
 `RUN=<TestName> make test`.
 
+`make seed` applies the migrations and writes the development data; the server
+does not seed on boot. `make harness` depends on `seed`.
+
 `make harness` is the HTTP-level acceptance gate. It starts Postgres, applies
-migrations, starts and stops the server, and runs the 8-scenario client harness.
+migrations, seeds the development data, starts and stops the server, and runs the
+8-scenario client harness.
 The gate is Go only: `cmd/harness` builds, starts, waits for, and stops the server
 itself, so no shell script is involved. `go run ./cmd/harness -url <base>` runs the
 same scenarios against a server that is already running.
