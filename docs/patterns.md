@@ -23,6 +23,10 @@ cmd/covermerge/    merges the unit-test and harness text coverage profiles
 internal/harness/  the eight HTTP acceptance scenarios and their report
 internal/seed/     seed UUID constants and SeedData, importable without the server
 openapi/           generated OpenAPI document (committed)
+Dockerfile         multi-stage image: golang:1.27-bookworm build, alpine:3.22 runtime,
+                   builds /keyloop-server and /keyloop-seed
+.dockerignore      keeps coverage profiles and docs out of the build context
+monitoring/        Prometheus scrape configuration for the containerized stack
 scheduler/         composition root: HTTP handler, port assertions
 scheduler/model/   domain entities, value types, and the GORM repository
 scheduler/service/ booking orchestration, request/response types, Store port
@@ -49,8 +53,12 @@ Rules:
   not reintroduce a shell script for the gate.
 - Seeding is explicit. `internal/seed` holds the seed identifiers and `SeedData`,
   `cmd/seed` (run by `make seed`) is the only seeding path, and the server never
-  seeds on boot. Clients that need the identifiers import `internal/seed`, not the
-  domain root.
+  seeds on boot. `make seed` is host-side and reads `DATABASE_URL`, so the chain
+  works with only Postgres from Docker and no `keyloop/server` image; that DSN must
+  stay reachable for `make test` too. The image also carries `/keyloop-seed`, and
+  the Compose `seed` service is the containerized form of the same one-shot whose
+  target database is the in-network `DATABASE_URL`. Clients that need the
+  identifiers import `internal/seed`, not the domain root.
 - A package must not import a sibling package just for a type. Put shared types
   in the lower-level package.
 - `log` is dependency-light; do not make it import `metrics` or `db`.
@@ -257,16 +265,26 @@ DROP TABLE ...
 - `db/migrate` wraps Goose so an application can call `migrate.Up(ctx, db)` on
   startup. `cmd/migrate` is the CLI used by the Makefile.
 - Never edit an applied migration. Add a new numbered file with
-  `make migrate-new name=<snake_case_name>`.
+  `make migrate-new name=<snake_case_name>`. That target is currently commented out
+  in the Makefile, so either re-enable it or create the next numbered file by hand.
 - Every migration has a Down section. `make migrate-down` rolls back one
   migration by default; pass `STEPS=n` for more.
+- The Makefile keeps only `migrate-up` active. `migrate-down`, `migrate-status`,
+  `migrate-version`, `migrate-new`, `db-reset`, `test-db`, `all`, `db`, `clean`,
+  `server`, `openapi`, and `up`/`down`/`logs` are preserved, commented out, in the
+  `Temporarily disabled` block at the end of the file.
 - The development database is Docker Compose:
 
 ```bash
-make db-up      # start Postgres, wait for health, apply migrations
-make db-reset   # drop the volume, recreate, apply migrations
-make test-db    # db-up + database tests
+make db-up        # start Postgres, wait for health, apply migrations
+make migrate-up   # apply pending migrations
+make seed         # host-side: migrations plus the development data
 ```
+
+- `make db-down` is project-wide and stops Postgres too. To take only the API and
+  Prometheus down, use `docker compose down server prometheus`.
+- The database tests under `./db/...` read `TEST_DATABASE_URL`; with `make test-db`
+  disabled, run them with `TEST_DATABASE_URL=<dsn> RUN=<TestName> make test`.
 
 - `DATABASE_URL` overrides the default
   `postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable`.

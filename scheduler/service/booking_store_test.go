@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -37,14 +36,7 @@ import (
 func openTestStore(t *testing.T) (*model.GormStore, dbprovider.Provider) {
 	t.Helper()
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		dsn = os.Getenv("DATABASE_URL")
-	}
-	if dsn == "" {
-		dsn = dbtest.GetDatabaseURL()
-	}
-
+	dsn := dbtest.GetDatabaseURL()
 	gormDB, err := gormio.Open(postgres.Open(dsn), &gormio.Config{
 		Logger: dbprovider.NewLogger(zerolog.Nop()),
 	})

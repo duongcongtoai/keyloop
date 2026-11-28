@@ -1,0 +1,9 @@
+.git
+.opencode
+*.out
+plan.md
+prompts/
+docs/
+openapi/
+Dockerfile
+docker-compose.yml

@@ -11,16 +11,29 @@ See `docs/patterns.md` §1.
 
 ## Commands
 
-`make help` lists every target; `README.md` §Development covers the common
+`make help` lists the active targets; `README.md` §Development covers the common
 ones. Never run `go test ...` directly; use `make test` or
 `RUN=<TestName> make test`.
 
-`make seed` applies the migrations and writes the development data; the server
-does not seed on boot. `make harness` depends on `seed`.
+Only the build/test chain is active: `build`, `lint`, `test`, `db-up`, `db-down`,
+`migrate-up`, `seed`, `harness`, `cover`, and `help`. Every other target — `all`,
+`db`, `db-reset`, `clean`, `test-db`, `server`, `openapi`, `migrate-down`,
+`migrate-status`, `migrate-version`, `migrate-new`, and the stack wrappers `up`,
+`down`, and `logs` — is preserved, commented out, in the `Temporarily disabled`
+block at the end of the Makefile. Re-enable one by uncommenting its recipe and its
+`.PHONY` entry; do not delete target text. `metrics` is gone for good.
 
-`make harness` is the HTTP-level acceptance gate. It starts Postgres, applies
-migrations, seeds the development data, starts and stops the server, and runs the
-8-scenario client harness.
+Docker supplies Postgres only. `make seed` runs `cmd/seed` host-side against
+`DATABASE_URL`, so it applies the migrations and writes the development data without
+building the `keyloop/server` image; the server does not seed on boot. `make harness`
+depends on `seed`. While `make server` and `make up` are disabled, run the API
+interactively with `docker compose up -d --build server prometheus` (the Compose file
+has no profiles, and `docker compose run --rm seed` is the containerized one-shot) or
+with `go run ./cmd/server`.
+
+`make harness` is the HTTP-level acceptance gate. Its prerequisites start Postgres,
+apply migrations, and seed the development data; the gate itself starts and stops the
+server and runs the 8-scenario client harness.
 The gate is Go only: `cmd/harness` builds, starts, waits for, and stops the server
 itself, so no shell script is involved. `go run ./cmd/harness -url <base>` runs the
 same scenarios against a server that is already running.

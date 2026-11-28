@@ -16,5 +16,57 @@ services:
       timeout: 3s
       retries: 30
 
+  server:
+    build: .
+    image: keyloop/server:dev
+    container_name: keyloop-server
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/keyloop?sslmode=disable
+      PORT: "8080"
+      LOG_LEVEL: info
+    ports:
+      - "${API_PORT:-8081}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  # Seeding is an explicit one-shot: never started by `up`, only by
+  # `docker compose run --rm seed`. No ports, no healthcheck.
+  seed:
+    image: keyloop/server:dev
+    container_name: keyloop-seed
+    entrypoint: ["/keyloop-seed"]
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/keyloop?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: keyloop-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - keyloop-prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
 volumes:
   keyloop-postgres-data:
+  keyloop-prometheus-data:

@@ -66,6 +66,12 @@
     "qa-engineer": {
       "model": "opencode-go/qwen3.8-flash",
       "system": "{file:~/.config/opencode/prompts/roles/qa-engineer.md}\n\n{file:./prompts/profiles/helper/qa.md}"
+    },
+    "critic": {
+      "model": "opencode-go/qwen3.8-flash"
+    },
+    "critic-advanced": {
+      "model": "opencode-go/qwen3.8-flash"
     }
   }
 }

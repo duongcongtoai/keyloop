@@ -20,33 +20,81 @@ Personal Go helper library with three reusable areas and one example service:
   the harness, and the tests.
 
 ```bash
-make migrate-up  # or: make db-reset
-make seed        # apply migrations and seed the development data
-make server      # run the REST API
+make db-up       # start Postgres with Docker Compose and apply every migration
+make seed        # apply migrations and seed the development data (host-side)
 make harness     # start the server, run the 8-scenario client harness, stop the server
 ```
 
-Run `make seed` once after `make db-up`; `make server` no longer seeds on boot.
-`make harness` depends on `seed`, so the acceptance gate always starts from the
-seeded master data.
+The build/test chain needs Docker only for Postgres. `make seed`, `make harness`, and
+`make cover` are host-side `go run` invocations; they neither build nor require the
+`keyloop/server` image. Run `make seed` once after `make db-up`; the API server never
+seeds on boot. `make harness` depends on `seed`, so the acceptance gate always starts
+from the seeded master data.
 
-`make harness` starts Postgres if needed, applies migrations, starts the server
-on `127.0.0.1:18080`, runs the harness, and stops the server.
-
-`make openapi` regenerates the committed `openapi/openapi.json` from the Huma
-route registrations.
+`make harness` starts Postgres if needed, applies migrations, seeds the development
+data, starts its own server on `127.0.0.1:18080`, runs the harness, and stops the
+server.
 
 ## Development
 
 ```bash
+make build
 make lint
-go build ./...
 make test
 ```
 
-`make lint` formats, tidies modules, and vets. Tests run through `make test`;
-use `RUN=<TestName> make test` for a single test. `make test-db` starts Postgres,
-applies migrations, and runs database tests.
+`make build` runs `go build ./...`. `make lint` formats, tidies modules, and vets.
+Tests run through `make test`; use `RUN=<TestName> make test` for a single test. The
+database integration tests under `./db/...` read `TEST_DATABASE_URL`, so run them with
+`TEST_DATABASE_URL=<dsn> RUN=<TestName> make test`.
+
+### Disabled Makefile targets
+
+Only the build/test chain is active right now. Every other target is preserved
+verbatim, commented out, in the `Temporarily disabled` block at the end of the
+Makefile: uncomment a recipe and add its name back to `.PHONY` to re-enable it. No
+target text was deleted.
+
+Disabled: `all`, `db`, `db-reset`, `clean`, `test-db`, `server`, `openapi`, `up`,
+`down`, `logs` (the three were formerly `stack-up`, `stack-down`, and `stack-logs`),
+`migrate-down`, `migrate-status`, `migrate-version`, and `migrate-new`. `metrics` was
+deleted deliberately and is not in that block. Only `migrate-up` remains active.
+
+With `make server` disabled, run the API interactively with `go run ./cmd/server`
+after `make seed`, or with the Compose stack below. With `make openapi` disabled,
+regenerate the spec with `go run ./cmd/openapi -out openapi/openapi.json`.
+
+### Containerized stack
+
+The Compose file no longer uses profiles, so `server` and `prometheus` are ordinary
+services. Drive them with `docker compose` directly while the Makefile wrappers stay
+commented out:
+
+```bash
+docker compose up -d --build server prometheus   # API on :8081, Prometheus on :9090
+docker compose down server prometheus            # keeps Postgres running
+docker compose logs -f server prometheus
+docker compose run --rm seed                     # containerized seeding, needs the image
+```
+
+`server` publishes `${API_PORT:-8081}` and `prometheus` publishes
+`${PROMETHEUS_PORT:-9090}`; the published `db` port (55432) is unchanged. Prometheus
+scrapes `server:8080/metrics` inside the Compose network. The `seed` service is a
+one-shot: no ports, no healthcheck, never started by `up`, and it runs `/keyloop-seed`
+against `postgres://postgres:postgres@db:5432/keyloop`. The image builds both
+`/keyloop-server` and `/keyloop-seed`.
+
+Without `GET /metrics` on the server the scrape fails with
+`server returned HTTP status 404 Not Found` even though every container reports
+healthy, so the disabled `up` target ends by polling the Prometheus targets API and
+exiting non-zero when the `keyloop` job is not `up`.
+
+`make db-up` starts Postgres only. `make db-down` is project-wide and stops Postgres
+too. `docker compose down server prometheus` is scoped to the two app containers, so
+Postgres keeps running and the Prometheus history survives a down/up cycle.
+
+`make harness` and `make cover` stay host-side. The harness server binds loopback
+only, so it is not scrapeable.
 
 See `AGENTS.md` for the repository guide and `docs/patterns.md` for the coding
 patterns.
@@ -96,15 +144,13 @@ Commands:
 
 ```bash
 make db-up            # start Postgres and apply every pending migration
-make db-down          # stop Postgres
-make db-reset         # drop the volume and rebuild a migrated database
+make db-down          # stop Postgres, the API server, and Prometheus
 make migrate-up       # apply pending migrations
-make migrate-down     # roll back STEPS migrations (default 1)
-make migrate-status   # applied and pending migrations
-make migrate-version  # current version
-make migrate-new name=create_appointments
-make test-db          # start Postgres, migrate, and run database tests
 ```
+
+The remaining migration targets are commented out in the Makefile's `Temporarily
+disabled` block, together with `make test-db`. Uncomment them, or call the CLI
+directly with `DATABASE_URL=<dsn> go run ./cmd/migrate -cmd <up|down|status|version>`.
 
 The development database listens on `localhost:55432` and uses database
 `keyloop`. Override with `DB_PORT` or `DATABASE_URL`.
@@ -152,7 +198,7 @@ implementation — no agent grades its own homework.
       └───────────────┘
 ```
 
-### Ad-hoc guardrails (global, not committed here)
+### Ad-hoc guardrails (custom vibe-coded opencode plugin, not committed here)
 
 Mechanical rules are enforced by a personal OpenCode plugin (`toai-guardian`)
 that lives in the global config (`~/.config/opencode/plugin/`), deliberately NOT
