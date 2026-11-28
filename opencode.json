@@ -1,16 +1,70 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "principle-engineer",
+  "providers": {
+    "opencode-go": {
+      "models": {
+        "qwen3.8-flash": {
+          "variants": [
+            {
+              "id": "none",
+              "settings": {
+                "thinking": {
+                  "type": "disabled"
+                }
+              }
+            },
+            {
+              "id": "low",
+              "settings": {
+                "thinking": {
+                  "type": "adaptive",
+                  "display": "summarized"
+                },
+                "effort": "low"
+              }
+            },
+            {
+              "id": "medium",
+              "settings": {
+                "thinking": {
+                  "type": "adaptive",
+                  "display": "summarized"
+                },
+                "effort": "medium"
+              }
+            },
+            {
+              "id": "xhigh",
+              "settings": {
+                "thinking": {
+                  "type": "adaptive",
+                  "display": "summarized"
+                },
+                "effort": "xhigh"
+              }
+            },
+            {
+              "id": "precise",
+              "body": {
+                "temperature": 0.1
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
   "agents": {
     "principle-engineer": {
       "system": "{file:~/.config/opencode/prompts/roles/principle-engineer.md}\n\n{file:./prompts/profiles/helper/orchestration.md}"
     },
     "senior-engineer": {
-"model": "opencode-go/qwen3.8-flash",
+      "model": "opencode-go/qwen3.8-flash#precise",
       "system": "{file:~/.config/opencode/prompts/roles/senior-engineer.md}\n\n{file:./prompts/profiles/helper/go-backend.md}"
     },
     "qa-engineer": {
-"model": "opencode-go/qwen3.8-flash",
+      "model": "opencode-go/qwen3.8-flash",
       "system": "{file:~/.config/opencode/prompts/roles/qa-engineer.md}\n\n{file:./prompts/profiles/helper/qa.md}"
     }
   }
