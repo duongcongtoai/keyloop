@@ -24,8 +24,6 @@ the detail in `docs/patterns.md`.
 
 - Accept `context.Context` as the first argument for anything that does I/O.
 - Use `db/gorm.Provider.GetDB(ctx)` so a transaction in the context is honoured.
-- Queue workers must respect `context.Context` cancellation and the configured
-  concurrency.
 - Guard mutable state with a mutex; do not share GORM sessions across goroutines.
 
 ## Logging
@@ -44,18 +42,13 @@ the detail in `docs/patterns.md`.
 - Use `metrics.ResultSuccess` and `metrics.ResultFailure` for result labels.
 - Keep label cardinality low. Do not put versions, IDs, or unbounded values in
   labels.
-- The queue namespace is `helper_queue`; the canary namespace is
-  `helper_canary`.
+- The canary namespace is `helper_canary`.
 
-## Database and queue
+## Database
 
 - Use `db/cmd.Config` for pool settings and `db/gorm.OpenAndInitializeDB` for
   opening read-write and optional read-only connections.
 - Register `db/metrics.NewStatsCollector` for connection-pool metrics.
-- Queue tables use the schema documented in `docs/patterns.md`; do not rename
-  columns without a migration.
-- Queue states are `QUEUED`, `IN_PROGRESS`, and `ABANDONED`.
-- Preserve lease, retry, abandon, retention, and wake-on-enqueue semantics.
 
 ## Testing
 

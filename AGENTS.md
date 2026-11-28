@@ -5,8 +5,6 @@ Standalone Go helper module: `github.com/duongcongtoai/helper`.
 Read `docs/patterns.md` before changing an existing package. It is the source
 for layout, conventions, and invariants; this file only routes to it.
 
-Known issues and standing decisions: `docs/known-issues.md`.
-
 ## Layout
 
 See `docs/patterns.md` §1.
@@ -27,8 +25,8 @@ assertions to `cmd/harness` or `scheduler/handler_test.go`.
 
 ## HTTP API specification
 
-The API is generated code-first with Huma v2. Read
-`docs/api-spec-plan.md` before adding or changing a route.
+The API is generated code-first with Huma v2; routes are registered in
+`scheduler/huma.go`.
 
 - Route registration and Huma configuration live in `scheduler/huma.go` in
   the root `scheduler` package; request/response types stay in
@@ -46,8 +44,8 @@ be absent from a checkout; the rules still apply.
 
 ## Conventions
 
-`docs/patterns.md` §§2-13 cover logging, metrics, database access, the queue,
-errors, context and concurrency, testing, dependencies, Go style, the change
+`docs/patterns.md` §§2-12 cover logging, metrics, database access, errors,
+context and concurrency, testing, dependencies, Go style, the change
 checklist, migrations, and request/response types.
 
 ## Agent profile

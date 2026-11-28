@@ -5,8 +5,8 @@ Personal Go helper library with three reusable areas and one example service:
 - `log/` — `zerolog` console logger.
 - `metrics/` — Prometheus registration helpers, metric-name validation,
   canary metrics, and a gRPC message-size interceptor.
-- `db/` — GORM provider, connection-pool metrics, a Postgres-backed work
-  queue, queue metrics, test helpers, and an enum mapper.
+- `db/` — GORM provider, connection-pool metrics, test helpers, and an enum
+  mapper.
 - `scheduler/` — appointment-scheduling REST service built on the helpers
   above.
 
@@ -39,7 +39,6 @@ route registrations.
 
 ## Notes
 
-- The queue metric namespace is `helper_queue`.
 - The canary metric namespace is `helper_canary`.
 - `db/test.GetDatabaseURL` reads `TEST_DATABASE_URL` instead of hardcoding a CI
   Postgres host.

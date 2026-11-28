@@ -29,7 +29,7 @@ A domain follows the same shape: `${domain}/model/` holds entities and pure
 rules, `${domain}/service/` holds orchestration, the `Store` port, and the
 request/response types the HTTP layer uses, and `${domain}/` is the composition
 root that wires adapters around them. The dependency direction is
-`${domain} -> ${domain}/service -> ${domain}/model`; see section 13 for the
+`${domain} -> ${domain}/service -> ${domain}/model`; see section 12 for the
 request/response rules.
 
 Acceptance testing has one entry point. `cmd/harness` owns the process lifecycle of
@@ -65,7 +65,7 @@ Use structured fields:
 logger.Info().
     Str("table", table).
     Int("attempt", attempt).
-    Msg("queue item started")
+    Msg("job started")
 ```
 
 Do not log secrets, tokens, passwords, or full DSNs. Log an error once, at the
@@ -84,10 +84,10 @@ Build names from three parts:
 
 ```go
 ns := metrics.Namespace("app")
-component := ns.Component("queue")
+component := ns.Component("db")
 counter := metrics.MustRegisterCounterVec(
-    component.Name("processed"),
-    "Number of processed items",
+    component.Name("queries"),
+    "Number of executed queries",
     "table", "result",
 )
 ```
@@ -100,9 +100,8 @@ Rules:
 - Use `metrics.ResultSuccess` and `metrics.ResultFailure` for result labels.
 - Keep labels low-cardinality. Never put IDs, versions, or free text in labels.
 - A metric family that needs custom buckets uses `prometheus.NewHistogramVec`
-  directly, then `prometheus.MustRegister`, as the queue latency metrics do.
-- The queue namespace is `helper_queue`; the canary namespace is
-  `helper_canary`.
+  directly, then `prometheus.MustRegister`.
+- The canary metric namespace is `helper_canary`.
 
 ## 4. Database and GORM
 
@@ -157,12 +156,7 @@ writes.
 `rows`, and logs slow queries. `WithShowRecordNotFound` opts into logging
 `ErrRecordNotFound`.
 
-## 5. Queue
-
-Queue states, table columns, and metric names are compatibility contracts:
-change them only with a migration and a clear reason.
-
-## 6. Errors
+## 5. Errors
 
 - Wrap with context: `fmt.Errorf("open database: %w", err)`.
 - Use `errors.Is` / `errors.As` at boundaries.
@@ -171,16 +165,15 @@ change them only with a migration and a clear reason.
 - Do not return a shared sentinel error when a wrapped error carries more
   context.
 
-## 7. Context and concurrency
+## 6. Context and concurrency
 
 - `context.Context` is the first parameter on anything that does I/O.
 - Do not store a `context.Context` in a struct.
 - Protect shared maps and counters with a mutex.
 - Do not share GORM sessions across goroutines; take a fresh handle from the
   provider in each goroutine.
-- Queue workers must stop on `ctx.Done()`.
 
-## 8. Testing
+## 7. Testing
 
 - Prefer table-driven tests.
 - Unit tests live next to the package as `_test.go`.
@@ -195,14 +188,14 @@ make lint
 RUN=<TestName> make test   # or make test for the full suite
 ```
 
-## 9. Dependencies
+## 8. Dependencies
 
 - Standard library first.
 - Do not add a dependency for a one-line helper.
 - Keep `go.mod` tidy with `go mod tidy`.
 - The library must not import company-internal modules.
 
-## 10. Go style
+## 9. Go style
 
 - Use snake_case file names, for example `dbstats.go`, `enum_mapper.go`.
 - Every exported identifier has a doc comment that starts with its name.
@@ -215,7 +208,7 @@ RUN=<TestName> make test   # or make test for the full suite
 - Keep functions short and flat. Prefer early returns.
 - Use Conventional Commits: `feat:`, `fix:`, `chore:`, `docs:`, `test:`.
 
-## 11. Change checklist
+## 10. Change checklist
 
 Before opening a change:
 
@@ -224,7 +217,7 @@ Before opening a change:
 - [ ] `RUN=<TestName> make test` (or `make test`) passes.
 - [ ] New exported API has a doc comment and a test.
 
-## 12. Migrations
+## 11. Migrations
 
 - SQL migrations live in `migrations/` and use Goose markers:
 
@@ -254,10 +247,11 @@ make test-db    # db-up + database tests
 
 - `DATABASE_URL` overrides the default
   `postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable`.
-- A new table that the queue helper owns must match
-  `queue.GenerateGooseStructureMigrations`; do not rename its columns.
+- Every new table must be introduced by a numbered migration file. Do not rename
+  an existing column, such as `id`, `created_at`, or `status`, without adding a
+  new migration that renames it.
 
-## 13. Request and response types
+## 12. Request and response types
 
 A request or response type is a transport shape, not a domain entity. It lives
 in the domain's `service` package, next to the method that accepts or returns
