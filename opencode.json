@@ -6,9 +6,11 @@
       "system": "{file:~/.config/opencode/prompts/roles/principle-engineer.md}\n\n{file:./prompts/profiles/helper/orchestration.md}"
     },
     "senior-engineer": {
+"model": "opencode-go/qwen3.8-flash",
       "system": "{file:~/.config/opencode/prompts/roles/senior-engineer.md}\n\n{file:./prompts/profiles/helper/go-backend.md}"
     },
     "qa-engineer": {
+"model": "opencode-go/qwen3.8-flash",
       "system": "{file:~/.config/opencode/prompts/roles/qa-engineer.md}\n\n{file:./prompts/profiles/helper/qa.md}"
     }
   }

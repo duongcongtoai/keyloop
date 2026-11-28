@@ -9,7 +9,7 @@ import (
 
 	"github.com/pressly/goose/v3"
 
-	"github.com/duongcongtoai/helper/db/migrations"
+	"github.com/duongcongtoai/helper/migrations"
 )
 
 func prepare() error {

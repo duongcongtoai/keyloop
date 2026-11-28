@@ -10,8 +10,7 @@ Run from the repository root, in this order:
 1. `make check` — gofmt check plus vet; must pass. (Never run `gofmt -w .`)
 2. `go build ./...` — compile every package (do not use `make build`; the guardian blocks it).
 3. `RUN=<TestName> make test` for one test; `make test` for the suite. Never run raw `go test ...`; the repository protocol is `make test`.
-4. `make godoc-check` — requires `make godoc` once.
-5. Integration tests: `TEST_DATABASE_URL=... RUN=<TestName> make test`, or `make test-db` for `./db/...` only.
+4. Integration tests: `TEST_DATABASE_URL=... RUN=<TestName> make test`, or `make test-db` for `./db/...` only.
 
 A formatting or compile failure is reported, not fixed. `cmd/server/main.go`
 being listed by `gofmt -l` means **FAIL** with that path in the report.

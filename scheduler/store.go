@@ -6,46 +6,18 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
-	"gorm.io/gorm"
-
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
+	"github.com/duongcongtoai/helper/scheduler/model"
+	"github.com/duongcongtoai/helper/scheduler/service"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
-// Store defines data operations for the scheduler domain.
-type Store interface {
-	// GetDealership retrieves a dealership by ID.
-	GetDealership(ctx context.Context, id uuid.UUID) (*Dealership, error)
-	// GetDealershipOperatingHours retrieves operating hours for a dealership.
-	GetDealershipOperatingHours(ctx context.Context, dealershipID uuid.UUID) ([]DealershipOperatingHours, error)
-	// GetCustomer retrieves a customer by ID.
-	GetCustomer(ctx context.Context, id uuid.UUID) (*Customer, error)
-	// GetVehicle retrieves a vehicle by ID.
-	GetVehicle(ctx context.Context, id uuid.UUID) (*Vehicle, error)
-	// GetServiceType retrieves a service type by ID.
-	GetServiceType(ctx context.Context, id uuid.UUID) (*ServiceType, error)
-	// ListDealerships lists all dealerships.
-	ListDealerships(ctx context.Context) ([]Dealership, error)
-	// ListServiceTypes lists all service types.
-	ListServiceTypes(ctx context.Context) ([]ServiceType, error)
-	// GetAppointment retrieves an appointment and its resource allocations by ID.
-	GetAppointment(ctx context.Context, id uuid.UUID) (*Appointment, []ResourceAllocation, error)
-	// ListAppointments lists appointments based on filter criteria.
-	ListAppointments(ctx context.Context, filter AppointmentFilter) ([]Appointment, error)
-	// CancelAppointment cancels an appointment and its resource allocations.
-	CancelAppointment(ctx context.Context, id uuid.UUID) error
-	// FindEligibleTechnicians finds technicians matching eligibility and availability constraints within a dealership-local schedule window.
-	FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error)
-	// FindEligibleServiceBays finds service bays matching eligibility and availability constraints within a dealership-local schedule window.
-	FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error)
-	// CreateAppointmentWithAllocations creates an appointment and its resource allocations atomically.
-	CreateAppointmentWithAllocations(ctx context.Context, appt *Appointment, techID, bayID uuid.UUID) error
-}
+// _ is a compile-time assertion that GormStore implements service.Store.
+var _ service.Store = (*GormStore)(nil)
 
-// GormStore implements Store using GORM and db/gorm.Provider.
+// GormStore implements service.Store using GORM.
 type GormStore struct {
-	// provider is the GORM database provider for transactions and sessions.
 	provider dbprovider.Provider
 }
 
@@ -54,76 +26,76 @@ func NewGormStore(provider dbprovider.Provider) *GormStore {
 	return &GormStore{provider: provider}
 }
 
-// db returns the GORM DB session for the context.
+// db returns the transactional or base database session.
 func (s *GormStore) db(ctx context.Context) *gorm.DB {
 	return s.provider.GetDB(ctx)
 }
 
-// GetDealership retrieves a dealership by ID.
-func (s *GormStore) GetDealership(ctx context.Context, id uuid.UUID) (*Dealership, error) {
-	var d Dealership
-	err := s.db(ctx).Where("id = ?", id).First(&d).Error
+// GetDealership retrieves dealership details by ID.
+func (s *GormStore) GetDealership(ctx context.Context, id uuid.UUID) (*model.Dealership, error) {
+	var dealership model.Dealership
+	err := s.db(ctx).First(&dealership, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("%w: dealership not found", ErrNotFound)
+			return nil, fmt.Errorf("dealership %s: %w", id, model.ErrNotFound)
 		}
 		return nil, fmt.Errorf("failed to get dealership: %w", err)
 	}
-	return &d, nil
+	return &dealership, nil
 }
 
-// GetDealershipOperatingHours retrieves operating hours for a dealership.
-func (s *GormStore) GetDealershipOperatingHours(ctx context.Context, dealershipID uuid.UUID) ([]DealershipOperatingHours, error) {
-	var hours []DealershipOperatingHours
+// GetServiceType retrieves service type details by ID.
+func (s *GormStore) GetServiceType(ctx context.Context, id uuid.UUID) (*model.ServiceType, error) {
+	var serviceType model.ServiceType
+	err := s.db(ctx).First(&serviceType, "id = ?", id).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("service type %s: %w", id, model.ErrNotFound)
+		}
+		return nil, fmt.Errorf("failed to get service type: %w", err)
+	}
+	return &serviceType, nil
+}
+
+// GetCustomer retrieves customer details by ID.
+func (s *GormStore) GetCustomer(ctx context.Context, id uuid.UUID) (*model.Customer, error) {
+	var customer model.Customer
+	err := s.db(ctx).First(&customer, "id = ?", id).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("customer %s: %w", id, model.ErrNotFound)
+		}
+		return nil, fmt.Errorf("failed to get customer: %w", err)
+	}
+	return &customer, nil
+}
+
+// GetVehicle retrieves vehicle details by ID.
+func (s *GormStore) GetVehicle(ctx context.Context, id uuid.UUID) (*model.Vehicle, error) {
+	var vehicle model.Vehicle
+	err := s.db(ctx).First(&vehicle, "id = ?", id).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("vehicle %s: %w", id, model.ErrNotFound)
+		}
+		return nil, fmt.Errorf("failed to get vehicle: %w", err)
+	}
+	return &vehicle, nil
+}
+
+// ListOperatingHours lists operating hours for a dealership.
+func (s *GormStore) ListOperatingHours(ctx context.Context, dealershipID uuid.UUID) ([]model.DealershipOperatingHours, error) {
+	var hours []model.DealershipOperatingHours
 	err := s.db(ctx).Where("dealership_id = ?", dealershipID).Find(&hours).Error
 	if err != nil {
-		return nil, fmt.Errorf("failed to get dealership operating hours: %w", err)
+		return nil, fmt.Errorf("failed to list operating hours: %w", err)
 	}
 	return hours, nil
 }
 
-// GetCustomer retrieves a customer by ID.
-func (s *GormStore) GetCustomer(ctx context.Context, id uuid.UUID) (*Customer, error) {
-	var c Customer
-	err := s.db(ctx).Where("id = ?", id).First(&c).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("%w: customer not found", ErrNotFound)
-		}
-		return nil, fmt.Errorf("failed to get customer: %w", err)
-	}
-	return &c, nil
-}
-
-// GetVehicle retrieves a vehicle by ID.
-func (s *GormStore) GetVehicle(ctx context.Context, id uuid.UUID) (*Vehicle, error) {
-	var v Vehicle
-	err := s.db(ctx).Where("id = ?", id).First(&v).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("%w: vehicle not found", ErrNotFound)
-		}
-		return nil, fmt.Errorf("failed to get vehicle: %w", err)
-	}
-	return &v, nil
-}
-
-// GetServiceType retrieves a service type by ID.
-func (s *GormStore) GetServiceType(ctx context.Context, id uuid.UUID) (*ServiceType, error) {
-	var st ServiceType
-	err := s.db(ctx).Where("id = ?", id).First(&st).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("%w: service type not found", ErrNotFound)
-		}
-		return nil, fmt.Errorf("failed to get service type: %w", err)
-	}
-	return &st, nil
-}
-
-// ListDealerships lists all dealerships.
-func (s *GormStore) ListDealerships(ctx context.Context) ([]Dealership, error) {
-	var dealerships []Dealership
+// ListDealerships lists available dealerships.
+func (s *GormStore) ListDealerships(ctx context.Context) ([]model.Dealership, error) {
+	var dealerships []model.Dealership
 	err := s.db(ctx).Find(&dealerships).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to list dealerships: %w", err)
@@ -131,9 +103,9 @@ func (s *GormStore) ListDealerships(ctx context.Context) ([]Dealership, error) {
 	return dealerships, nil
 }
 
-// ListServiceTypes lists all service types.
-func (s *GormStore) ListServiceTypes(ctx context.Context) ([]ServiceType, error) {
-	var serviceTypes []ServiceType
+// ListServiceTypes lists available service types.
+func (s *GormStore) ListServiceTypes(ctx context.Context) ([]model.ServiceType, error) {
+	var serviceTypes []model.ServiceType
 	err := s.db(ctx).Find(&serviceTypes).Error
 	if err != nil {
 		return nil, fmt.Errorf("failed to list service types: %w", err)
@@ -142,18 +114,22 @@ func (s *GormStore) ListServiceTypes(ctx context.Context) ([]ServiceType, error)
 }
 
 // GetAppointment retrieves an appointment and its resource allocations by ID.
-func (s *GormStore) GetAppointment(ctx context.Context, id uuid.UUID) (*Appointment, []ResourceAllocation, error) {
-	var appt Appointment
-	err := s.db(ctx).Where("id = ?", id).First(&appt).Error
+func (s *GormStore) GetAppointment(ctx context.Context, id uuid.UUID) (*model.Appointment, []model.ResourceAllocation, error) {
+	var appt model.Appointment
+	err := s.db(ctx).First(&appt, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil, fmt.Errorf("%w: appointment not found", ErrNotFound)
+			return nil, nil, fmt.Errorf("appointment %s: %w", id, model.ErrNotFound)
 		}
 		return nil, nil, fmt.Errorf("failed to get appointment: %w", err)
 	}
 
-	var allocations []ResourceAllocation
-	err = s.db(ctx).Where("appointment_id = ?", id).Find(&allocations).Error
+	var allocations []model.ResourceAllocation
+	err = s.db(ctx).Table("resource_allocations").
+		Select("resource_allocations.*, resources.resource_type").
+		Joins("JOIN resources ON resources.id = resource_allocations.resource_id").
+		Where("resource_allocations.appointment_id = ?", id).
+		Scan(&allocations).Error
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get resource allocations: %w", err)
 	}
@@ -161,49 +137,63 @@ func (s *GormStore) GetAppointment(ctx context.Context, id uuid.UUID) (*Appointm
 	return &appt, allocations, nil
 }
 
-// ListAppointments lists appointments based on filter criteria.
-func (s *GormStore) ListAppointments(ctx context.Context, filter AppointmentFilter) ([]Appointment, error) {
-	query := s.db(ctx).Model(&Appointment{})
+// ListAppointmentsWithAllocations lists appointments and their resource allocations based on filter criteria.
+func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter service.AppointmentFilter) ([]model.Appointment, []model.ResourceAllocation, error) {
+	query := s.db(ctx).Model(&model.Appointment{})
 	if filter.CustomerID != nil {
 		query = query.Where("customer_id = ?", *filter.CustomerID)
 	}
 	if filter.DealershipID != nil {
 		query = query.Where("dealership_id = ?", *filter.DealershipID)
 	}
-	if filter.Status != nil {
-		query = query.Where("status = ?", *filter.Status)
+	if filter.Status != "" {
+		query = query.Where("status = ?", filter.Status)
 	}
 
-	var appointments []Appointment
+	var appointments []model.Appointment
 	err := query.Find(&appointments).Error
 	if err != nil {
-		return nil, fmt.Errorf("failed to list appointments: %w", err)
+		return nil, nil, fmt.Errorf("failed to list appointments: %w", err)
 	}
-	return appointments, nil
+
+	if len(appointments) == 0 {
+		return []model.Appointment{}, []model.ResourceAllocation{}, nil
+	}
+
+	var apptIDs []uuid.UUID
+	for _, appt := range appointments {
+		apptIDs = append(apptIDs, appt.ID)
+	}
+
+	var allocations []model.ResourceAllocation
+	err = s.db(ctx).Table("resource_allocations").
+		Select("resource_allocations.*, resources.resource_type").
+		Joins("JOIN resources ON resources.id = resource_allocations.resource_id").
+		Where("resource_allocations.appointment_id IN ?", apptIDs).
+		Scan(&allocations).Error
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to list resource allocations: %w", err)
+	}
+
+	return appointments, allocations, nil
 }
 
 // CancelAppointment cancels an appointment and its resource allocations in a transaction.
 func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 	return s.provider.Transaction(ctx, func(txCtx context.Context) error {
-		tx := s.db(txCtx)
-		var appt Appointment
-		if err := tx.Where("id = ?", id).First(&appt).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("%w: appointment not found", ErrNotFound)
-			}
-			return fmt.Errorf("failed to find appointment: %w", err)
+		db := s.db(txCtx)
+
+		result := db.Model(&model.Appointment{}).Where("id = ? AND status != 'CANCELLED'", id).Update("status", "CANCELLED")
+		if result.Error != nil {
+			return fmt.Errorf("failed to cancel appointment: %w", result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return fmt.Errorf("appointment %s: %w", id, model.ErrNotFound)
 		}
 
-		if appt.Status == "CANCELLED" {
-			return nil
-		}
-
-		if err := tx.Model(&Appointment{}).Where("id = ?", id).Update("status", "CANCELLED").Error; err != nil {
-			return fmt.Errorf("failed to update appointment status: %w", err)
-		}
-
-		if err := tx.Model(&ResourceAllocation{}).Where("appointment_id = ?", id).Update("status", "CANCELLED").Error; err != nil {
-			return fmt.Errorf("failed to update resource allocations status: %w", err)
+		err := db.Model(&model.ResourceAllocation{}).Where("appointment_id = ?", id).Update("status", "CANCELLED").Error
+		if err != nil {
+			return fmt.Errorf("failed to cancel resource allocations: %w", err)
 		}
 
 		return nil
@@ -211,9 +201,9 @@ func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 }
 
 // FindEligibleTechnicians finds technicians matching eligibility and availability constraints within a dealership-local schedule window.
-func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error) {
+func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
 	query := `
-		SELECT t.resource_id
+		SELECT DISTINCT t.resource_id
 		FROM technicians t
 		JOIN resources r ON r.id = t.resource_id
 		JOIN technician_qualifications tq ON tq.technician_id = t.resource_id
@@ -226,17 +216,12 @@ func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, s
 		  AND tws.start_time <= ?::time
 		  AND tws.end_time >= ?::time
 		  AND NOT EXISTS (
-			SELECT 1 FROM resource_unavailability ru
-			WHERE ru.resource_id = t.resource_id
-			  AND ru.start_time < ?
-			  AND ru.end_time > ?
-		  )
-		  AND NOT EXISTS (
 			SELECT 1 FROM resource_allocations ra
 			WHERE ra.resource_id = t.resource_id
 			  AND ra.status = 'ACTIVE'
 			  AND ra.time_range && tstzrange(?, ?, '[)')
 		  )
+		ORDER BY t.resource_id
 	`
 
 	var techIDs []uuid.UUID
@@ -248,22 +233,21 @@ func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, s
 		w.Weekday,
 		w.StartClock,
 		w.EndClock,
-		w.End,
-		w.Start,
-		w.Start,
-		w.End,
+		w.Start.UTC().Format(time.RFC3339Nano),
+		w.End.UTC().Format(time.RFC3339Nano),
 	).Scan(&techIDs).Error
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to find eligible technicians: %w", err)
 	}
+
 	return techIDs, nil
 }
 
 // FindEligibleServiceBays finds service bays matching eligibility and availability constraints within a dealership-local schedule window.
-func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error) {
+func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) ([]uuid.UUID, error) {
 	query := `
-		SELECT sb.resource_id
+		SELECT DISTINCT sb.resource_id
 		FROM service_bays sb
 		JOIN resources r ON r.id = sb.resource_id
 		JOIN service_bay_service_types sbst ON sbst.service_bay_id = sb.resource_id
@@ -275,17 +259,12 @@ func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, s
 		  AND sbws.start_time <= ?::time
 		  AND sbws.end_time >= ?::time
 		  AND NOT EXISTS (
-			SELECT 1 FROM resource_unavailability ru
-			WHERE ru.resource_id = sb.resource_id
-			  AND ru.start_time < ?
-			  AND ru.end_time > ?
-		  )
-		  AND NOT EXISTS (
 			SELECT 1 FROM resource_allocations ra
 			WHERE ra.resource_id = sb.resource_id
 			  AND ra.status = 'ACTIVE'
 			  AND ra.time_range && tstzrange(?, ?, '[)')
 		  )
+		ORDER BY sb.resource_id
 	`
 
 	var bayIDs []uuid.UUID
@@ -296,70 +275,64 @@ func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, s
 		w.Weekday,
 		w.StartClock,
 		w.EndClock,
-		w.End,
-		w.Start,
-		w.Start,
-		w.End,
+		w.Start.UTC().Format(time.RFC3339Nano),
+		w.End.UTC().Format(time.RFC3339Nano),
 	).Scan(&bayIDs).Error
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to find eligible service bays: %w", err)
 	}
+
 	return bayIDs, nil
 }
 
-// CreateAppointmentWithAllocations creates an appointment and its resource allocations atomically.
-func (s *GormStore) CreateAppointmentWithAllocations(ctx context.Context, appt *Appointment, techID, bayID uuid.UUID) error {
+// CreateAppointment creates an appointment and locks its resource allocations transactionally.
+func (s *GormStore) CreateAppointment(ctx context.Context, appt model.Appointment, techID, bayID uuid.UUID, timeRange string) error {
 	return s.provider.Transaction(ctx, func(txCtx context.Context) error {
-		tx := s.db(txCtx)
-		if appt.ID == uuid.Nil {
-			appt.ID = uuid.New()
-		}
-		if appt.CreatedAt.IsZero() {
-			appt.CreatedAt = time.Now()
-		}
-		if appt.Status == "" {
-			appt.Status = "CONFIRMED"
+		db := s.db(txCtx)
+
+		if err := db.Create(&appt).Error; err != nil {
+			return fmt.Errorf("failed to create appointment record: %w", err)
 		}
 
-		if err := tx.Create(appt).Error; err != nil {
-			return fmt.Errorf("failed to create appointment: %w", err)
-		}
-
-		timeRangeStr := fmt.Sprintf("[%s,%s)", appt.StartTime.Format(time.RFC3339Nano), appt.EndTime.Format(time.RFC3339Nano))
-
-		allocTech := ResourceAllocation{
+		allocTech := model.ResourceAllocation{
 			ID:            uuid.New(),
 			AppointmentID: appt.ID,
 			ResourceID:    techID,
-			TimeRange:     timeRangeStr,
+			TimeRange:     timeRange,
 			Status:        "ACTIVE",
 		}
+		if err := db.Create(&allocTech).Error; err != nil {
+			return fmt.Errorf("failed to allocate technician resource: %w", err)
+		}
 
-		allocBay := ResourceAllocation{
+		allocBay := model.ResourceAllocation{
 			ID:            uuid.New(),
 			AppointmentID: appt.ID,
 			ResourceID:    bayID,
-			TimeRange:     timeRangeStr,
+			TimeRange:     timeRange,
 			Status:        "ACTIVE",
 		}
-
-		if err := tx.Create(&allocTech).Error; err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == "23P01" {
-				return fmt.Errorf("%w: exclusion constraint violation for technician", ErrConflict)
-			}
-			return fmt.Errorf("failed to allocate technician: %w", err)
-		}
-
-		if err := tx.Create(&allocBay).Error; err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == "23P01" {
-				return fmt.Errorf("%w: exclusion constraint violation for service bay", ErrConflict)
-			}
-			return fmt.Errorf("failed to allocate service bay: %w", err)
+		if err := db.Create(&allocBay).Error; err != nil {
+			return fmt.Errorf("failed to allocate service bay resource: %w", err)
 		}
 
 		return nil
 	})
+}
+
+// CheckAvailability checks if resources are available and returns eligible resources.
+func (s *GormStore) CheckAvailability(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w model.ScheduleWindow) (bool, []uuid.UUID, []uuid.UUID, error) {
+	techIDs, err := s.FindEligibleTechnicians(ctx, dealershipID, serviceTypeID, w)
+	if err != nil {
+		return false, nil, nil, err
+	}
+
+	bayIDs, err := s.FindEligibleServiceBays(ctx, dealershipID, serviceTypeID, w)
+	if err != nil {
+		return false, nil, nil, err
+	}
+
+	available := len(techIDs) > 0 && len(bayIDs) > 0
+	return available, techIDs, bayIDs, nil
 }

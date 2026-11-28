@@ -6,18 +6,20 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/duongcongtoai/helper/scheduler/model"
+	"github.com/duongcongtoai/helper/scheduler/service"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 )
 
 // Handler handles HTTP requests for the Unified Service Scheduler.
 type Handler struct {
-	svc    *Service
+	svc    *service.Booking
 	logger zerolog.Logger
 }
 
 // NewHandler creates a new Handler instance.
-func NewHandler(svc *Service, logger zerolog.Logger) *Handler {
+func NewHandler(svc *service.Booking, logger zerolog.Logger) *Handler {
 	return &Handler{
 		svc:    svc,
 		logger: logger,
@@ -39,7 +41,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 
 // CreateAppointment handles POST /appointments requests.
 func (h *Handler) CreateAppointment(w http.ResponseWriter, r *http.Request) {
-	var req CreateAppointmentRequest
+	var req service.CreateAppointmentRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil {
@@ -48,13 +50,13 @@ func (h *Handler) CreateAppointment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := h.svc.CreateAppointment(r.Context(), req)
+	appointment, err := h.svc.CreateAppointment(r.Context(), req)
 	if err != nil {
 		h.handleError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, resp)
+	writeJSON(w, http.StatusCreated, *appointment)
 }
 
 // GetAppointment handles GET /appointments/{id} requests.
@@ -66,50 +68,47 @@ func (h *Handler) GetAppointment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := h.svc.GetAppointment(r.Context(), id)
+	appointment, err := h.svc.GetAppointment(r.Context(), id)
 	if err != nil {
 		h.handleError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, *appointment)
 }
 
-// ListAppointments handles GET /appointments requests.
+// ListAppointments handles GET /appointments requests. Absent or empty query
+// parameters are ignored; customerId and dealershipId must be valid UUIDs.
 func (h *Handler) ListAppointments(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	var filter AppointmentFilter
+	var filter service.AppointmentFilter
 
-	if custIDStr := query.Get("customerId"); custIDStr != "" {
-		custID, err := uuid.Parse(custIDStr)
+	if v := query.Get("customerId"); v != "" {
+		id, err := uuid.Parse(v)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid customerId parameter")
 			return
 		}
-		filter.CustomerID = &custID
+		filter.CustomerID = &id
 	}
 
-	if dealIDStr := query.Get("dealershipId"); dealIDStr != "" {
-		dealID, err := uuid.Parse(dealIDStr)
+	if v := query.Get("dealershipId"); v != "" {
+		id, err := uuid.Parse(v)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid dealershipId parameter")
 			return
 		}
-		filter.DealershipID = &dealID
+		filter.DealershipID = &id
 	}
 
-	if statusStr := query.Get("status"); statusStr != "" {
-		filter.Status = &statusStr
+	if v := query.Get("status"); v != "" {
+		filter.Status = v
 	}
 
 	appointments, err := h.svc.ListAppointments(r.Context(), filter)
 	if err != nil {
 		h.handleError(w, err)
 		return
-	}
-
-	if appointments == nil {
-		appointments = []Appointment{}
 	}
 
 	writeJSON(w, http.StatusOK, appointments)
@@ -170,19 +169,19 @@ func (h *Handler) CheckAvailability(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req := CheckAvailabilityRequest{
+	req := service.CheckAvailabilityRequest{
 		DealershipID:  dealershipID,
 		ServiceTypeID: serviceTypeID,
 		StartTime:     startTime,
 	}
 
-	resp, err := h.svc.CheckAvailability(r.Context(), req)
+	availability, err := h.svc.CheckAvailability(r.Context(), req)
 	if err != nil {
 		h.handleError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, *availability)
 }
 
 // ListDealerships handles GET /dealerships requests.
@@ -191,10 +190,6 @@ func (h *Handler) ListDealerships(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.handleError(w, err)
 		return
-	}
-
-	if dealerships == nil {
-		dealerships = []Dealership{}
 	}
 
 	writeJSON(w, http.StatusOK, dealerships)
@@ -206,10 +201,6 @@ func (h *Handler) ListServiceTypes(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.handleError(w, err)
 		return
-	}
-
-	if serviceTypes == nil {
-		serviceTypes = []ServiceType{}
 	}
 
 	writeJSON(w, http.StatusOK, serviceTypes)
@@ -225,15 +216,15 @@ func (h *Handler) handleError(w http.ResponseWriter, err error) {
 	h.logger.Error().Err(err).Msg("request error encountered")
 
 	switch {
-	case errors.Is(err, ErrInvalidInput):
+	case errors.Is(err, model.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, model.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, ErrVehicleCustomerMismatch):
+	case errors.Is(err, model.ErrVehicleCustomerMismatch):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, ErrOutsideOperatingHours):
+	case errors.Is(err, model.ErrOutsideOperatingHours):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, ErrConflict) || errors.Is(err, ErrNoEligibleTechnician) || errors.Is(err, ErrNoEligibleBay):
+	case errors.Is(err, model.ErrConflict) || errors.Is(err, model.ErrNoEligibleTechnician) || errors.Is(err, model.ErrNoEligibleBay):
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "internal server error")

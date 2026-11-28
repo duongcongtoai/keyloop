@@ -6,15 +6,28 @@ and `db-helper` modules. Follow these when changing the library.
 ## 1. Package layout
 
 ```
-log/          one package, one file, no internal dependencies
-metrics/      root registration helpers + canary/ + grpc/
-db/cmd/       configuration and flags, no database handle
-db/gorm/      connection setup, transaction context, logger
-db/metrics/   database/sql pool metrics
-db/queue/     queue schema, worker loop, leases, retention, metrics
-db/test/      integration-test helpers
-db/util/      small pure helpers
+log/               one package, one file, no internal dependencies
+metrics/           root registration helpers + canary/ + grpc/
+db/cmd/            configuration and flags, no database handle
+db/gorm/           connection setup, transaction context, logger
+db/metrics/        database/sql pool metrics
+db/queue/          queue schema, worker loop, leases, retention, metrics
+db/test/           integration-test helpers
+db/util/           small pure helpers
+db/migrate/        Goose wrapper (Up, Down, Status, Version)
+migrations/        embedded Goose SQL migrations
+cmd/migrate/       migration CLI
+scheduler/         composition root: GORM store, HTTP handler, seed data
+scheduler/model/   domain entities, ClockTime, schedule rules; no json tags
+scheduler/service/ booking orchestration, request/response types, Store port
 ```
+
+A domain follows the same shape: `${domain}/model/` holds entities and pure
+rules, `${domain}/service/` holds orchestration, the `Store` port, and the
+request/response types the HTTP layer uses, and `${domain}/` is the composition
+root that wires adapters around them. The dependency direction is
+`${domain} -> ${domain}/service -> ${domain}/model`; see section 13 for the
+request/response rules.
 
 Rules:
 
@@ -22,6 +35,8 @@ Rules:
   in the lower-level package.
 - `log` is dependency-light; do not make it import `metrics` or `db`.
 - `metrics` may be imported by `db`, but not the other way around.
+- A domain's `model` package must not import `service` or the domain root;
+  `service` may import `model`; the root may import both.
 - Keep functions deterministic and context-aware.
 
 ## 2. Logging
@@ -132,60 +147,8 @@ writes.
 
 ## 5. Queue
 
-### Schema
-
-The queue table uses these columns:
-
-| Column | Meaning |
-| --- | --- |
-| `id` | queue item ID, primary key |
-| `record_id` | domain record the item refers to |
-| `queue_status` | `QUEUED`, `IN_PROGRESS`, `ABANDONED` |
-| `priority` | higher runs first |
-| `attempts` | attempts so far |
-| `do_not_execute_before` | optional delay |
-| `created_at` | creation time |
-| `last_modified_at` | update time |
-| `started_at` | when the current attempt started |
-| `expires_at` | lease deadline |
-
-### States
-
-- `QUEUED` — waiting; eligible when `do_not_execute_before` is unset or past.
-- `IN_PROGRESS` — leased by a worker until `expires_at`.
-- `ABANDONED` — attempts exhausted; retained for `AbandonedRetention`.
-
-### Enqueue
-
-```go
-q := queue.New(db, queue.Config{TableName: "jobs"})
-err := q.Enqueue(ctx, recordID, queue.WithPriority(10))
-```
-
-Options include priority, delay, and a do-not-execute-before time.
-
-### Worker loop
-
-- claim one item atomically, set `IN_PROGRESS`, `started_at`, `expires_at`;
-- run the handler with the configured concurrency;
-- on success mark the item done or delete it;
-- on failure increment attempts and either requeue or mark `ABANDONED` at
-  `MaxAttempts`;
-- an expired `IN_PROGRESS` item is garbage-collected and returned to the queue.
-
-### Wake on enqueue
-
-`WakeOnEnqueue` sends a PostgreSQL `NOTIFY` on a channel named after the table;
-workers `LISTEN` on it so an idle worker wakes immediately. The notification is
-only a hint: items are still claimed from the table. Each listener holds one
-dedicated connection outside the GORM pool, so keep this opt-in and monitor
-connection usage.
-
-### Metrics
-
-The queue publishes processed, waiting, in-progress, total, oldest-waiting age,
-stats-request, panic, garbage, enqueued, started, wait-time, and duration
-metrics. Keep the namespace and label names stable: dashboards depend on them.
+Queue states, table columns, and metric names are compatibility contracts:
+change them only with a migration and a clear reason.
 
 ## 6. Errors
 
@@ -232,9 +195,6 @@ RUN=<TestName> make test   # or make test for the full suite
 
 - Use snake_case file names, for example `dbstats.go`, `enum_mapper.go`.
 - Every exported identifier has a doc comment that starts with its name.
-- New declarations require a doc comment; the `godoc` guardrail checks them on
-  delegation. Run `make godoc-check` for a whole-repository audit of exported
-  declarations.
 - Multi-file packages have a package comment in `doc.go` or the main file.
 - Prefer small interfaces and concrete return types. Accept interfaces only at
   the boundary that needs them.
@@ -260,7 +220,7 @@ Before opening a change:
 
 ## 12. Migrations
 
-- SQL migrations live in `db/migrations/` and use Goose markers:
+- SQL migrations live in `migrations/` and use Goose markers:
 
 ```sql
 -- +goose Up
@@ -270,7 +230,7 @@ CREATE TABLE ...
 DROP TABLE ...
 ```
 
-- `db/migrations/embed.go` embeds the files; the migration binary does not need
+- `migrations/embed.go` embeds the files; the migration binary does not need
   a checkout of the SQL directory at runtime.
 - `db/migrate` wraps Goose so an application can call `migrate.Up(ctx, db)` on
   startup. `cmd/migrate` is the CLI used by the Makefile.
@@ -290,3 +250,61 @@ make test-db    # db-up + database tests
   `postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable`.
 - A new table that the queue helper owns must match
   `queue.GenerateGooseStructureMigrations`; do not rename its columns.
+
+## 13. Request and response types
+
+A request or response type is a transport shape, not a domain entity. It lives
+in the domain's `service` package, next to the method that accepts or returns
+it. There is no separate transport or `api` package, and no command/query
+indirection: handlers decode a request, call the service, and encode the
+response.
+
+```
+${domain}/model     entities, pure value types (no json tags)
+${domain}/service   orchestration, Store port, request/response types, mappers
+${domain}/          composition root: HTTP handler, adapters, seed data
+```
+
+Rules:
+
+- `model` must contain no `json` struct tags and no request/response types.
+- A request or response struct must not embed, alias, or hold a `model.*`
+  field. Enumerate the fields, duplicating them from the entity when the
+  shapes coincide, and map field by field in one small function:
+
+  ```go
+  // wrong: couples the wire contract to the entity
+  type AppointmentResponse struct {
+      model.Appointment
+      TechnicianID uuid.UUID
+  }
+
+  // right: explicit fields, explicit mapping
+  func newAppointmentResponse(
+      a model.Appointment, techID, bayID uuid.UUID,
+  ) AppointmentResponse {
+      return AppointmentResponse{ID: a.ID, Status: a.Status /* ... */}
+  }
+  ```
+
+- Keep the wire contract in the struct tags, not in the entity. A payload
+  rename is then a one-line change in `service`.
+- Validation splits by concern: wire format (UUID syntax, RFC3339, query
+  parameters) is handled where the request is decoded; business rules (vehicle
+  belongs to the customer, time outside operating hours) live in `service`;
+  HTTP status mapping stays in the handler using `errors.Is` against the domain
+  sentinel errors.
+
+Enforce the boundary with:
+
+```bash
+# no transport shapes in the domain
+grep -rn 'json:"' --include='*.go' ${domain}/model        # must print nothing
+
+# no entity embedded in a request/response struct
+grep -rn 'model\.' --include='*.go' ${domain}/service/response.go
+# only mapper bodies and function parameters may match, never a struct field
+```
+
+The `scheduler` domain follows these rules: its request/response types live in
+`scheduler/service`, and `scheduler/model` carries no `json` tags.

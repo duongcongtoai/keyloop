@@ -14,6 +14,9 @@ db/metrics/           sql.DB stats collector
 db/queue/             Postgres-backed work queue
 db/test/              integration-test database URL helper
 db/util/              enum mapper
+${domain}/model/      place to store model layer belonging to $domain
+${domain}/service/    place to store service layer logic belonging to $domain 
+migrations/           place to store migrations file 
 ```
 
 ## Commands

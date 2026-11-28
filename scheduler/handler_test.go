@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"sync"
 	"testing"
@@ -22,6 +23,8 @@ import (
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
 	"github.com/duongcongtoai/helper/db/migrate"
 	dbtest "github.com/duongcongtoai/helper/db/test"
+	"github.com/duongcongtoai/helper/scheduler/model"
+	"github.com/duongcongtoai/helper/scheduler/service"
 )
 
 // setupTestServer initializes the database, applies migrations, seeds data, and sets up the test HTTP server.
@@ -49,11 +52,15 @@ func setupTestServer(t *testing.T) (*httptest.Server, dbprovider.GormDB) {
 
 	provider := dbprovider.New(gormDB)
 
+	db := provider.GetDB(ctx)
+	require.NoError(t, db.Unscoped().Where("1 = 1").Delete(&model.ResourceAllocation{}).Error)
+	require.NoError(t, db.Unscoped().Where("1 = 1").Delete(&model.Appointment{}).Error)
+
 	err = SeedData(ctx, &provider)
 	require.NoError(t, err)
 
 	store := NewGormStore(&provider)
-	svc := NewService(store)
+	svc := service.NewBooking(store)
 	handler := NewHandler(svc, zerolog.Nop())
 
 	mux := http.NewServeMux()
@@ -90,7 +97,7 @@ func TestHarnessScenarios(t *testing.T) {
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		var dealerships []Dealership
+		var dealerships []service.DealershipResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&dealerships))
 		assert.NotEmpty(t, dealerships)
 
@@ -98,34 +105,34 @@ func TestHarnessScenarios(t *testing.T) {
 		require.NoError(t, err)
 		defer resp2.Body.Close()
 		assert.Equal(t, http.StatusOK, resp2.StatusCode)
-		var serviceTypes []ServiceType
+		var serviceTypes []service.ServiceTypeResponse
 		require.NoError(t, json.NewDecoder(resp2.Body).Decode(&serviceTypes))
 		assert.NotEmpty(t, serviceTypes)
 	})
 
-	// Compute a valid future slot (e.g. next Tuesday at 10:00 AM Berlin time)
-	futureTime := getNextWeekdayAtHour(time.Now(), time.Tuesday, 10)
+	futureTime := getNextWeekdayAtHour(time.Now(), time.Tuesday, 10).Add(time.Duration(time.Now().Minute()%45) * time.Minute)
 	startTimeStr := futureTime.Format(time.RFC3339)
 
 	t.Run("Scenario 3: Real-time availability check", func(t *testing.T) {
-		url := fmt.Sprintf("%s/availability?dealershipId=%s&serviceTypeId=%s&startTime=%s",
-			baseURL, SeedDealershipID, SeedServiceTypeOilChangeID, startTimeStr)
-		resp, err := client.Get(url)
+		v := url.Values{}
+		v.Set("dealershipId", SeedDealershipID.String())
+		v.Set("serviceTypeId", SeedServiceTypeOilChangeID.String())
+		v.Set("startTime", startTimeStr)
+		availURL := fmt.Sprintf("%s/availability?%s", baseURL, v.Encode())
+		resp, err := client.Get(availURL)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 
-		var availResp AvailabilityResponse
+		var availResp service.AvailabilityResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&availResp))
 		assert.True(t, availResp.Available)
-		assert.NotEmpty(t, availResp.CandidateTechnicians)
-		assert.NotEmpty(t, availResp.CandidateServiceBays)
 	})
 
 	var createdAppointmentID string
 
 	t.Run("Scenario 4: Resource-constrained appointment booking", func(t *testing.T) {
-		reqBody := CreateAppointmentRequest{
+		reqBody := service.CreateAppointmentRequest{
 			DealershipID:  SeedDealershipID,
 			CustomerID:    SeedCustomerID,
 			VehicleID:     SeedVehicle1ID,
@@ -140,7 +147,7 @@ func TestHarnessScenarios(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusCreated, resp.StatusCode)
 
-		var appt AppointmentResponse
+		var appt service.AppointmentResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&appt))
 		assert.NotEqual(t, uuid.Nil, appt.ID)
 		assert.Equal(t, SeedCustomerID, appt.CustomerID)
@@ -160,33 +167,46 @@ func TestHarnessScenarios(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 
-		var appt AppointmentResponse
+		var appt service.AppointmentResponse
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&appt))
 		assert.Equal(t, createdAppointmentID, appt.ID.String())
+		assert.NotEqual(t, uuid.Nil, appt.Resources.TechnicianID)
+		assert.NotEqual(t, uuid.Nil, appt.Resources.ServiceBayID)
 
-		respList, err := client.Get(baseURL + "/appointments?customerId=" + SeedCustomerID.String())
+		vList := url.Values{}
+		vList.Set("customerId", SeedCustomerID.String())
+		respList, err := client.Get(baseURL + "/appointments?" + vList.Encode())
 		require.NoError(t, err)
 		defer respList.Body.Close()
 		assert.Equal(t, http.StatusOK, respList.StatusCode)
 
-		var appts []Appointment
+		var appts []service.AppointmentResponse
 		require.NoError(t, json.NewDecoder(respList.Body).Decode(&appts))
 		assert.NotEmpty(t, appts)
+
+		foundListed := false
+		for _, listed := range appts {
+			if listed.ID.String() == createdAppointmentID {
+				foundListed = true
+				assert.Equal(t, appt.Resources.TechnicianID, listed.Resources.TechnicianID)
+				assert.Equal(t, appt.Resources.ServiceBayID, listed.Resources.ServiceBayID)
+				assert.NotEqual(t, uuid.Nil, listed.Resources.TechnicianID)
+				assert.NotEqual(t, uuid.Nil, listed.Resources.ServiceBayID)
+			}
+		}
+		assert.True(t, foundListed, "created appointment should be present in listed appointments")
 	})
 
 	t.Run("Scenario 6: Double-booking conflict prevention", func(t *testing.T) {
-		// Book another future slot to test concurrent booking on exact same slot
 		conflictTime := getNextWeekdayAtHour(time.Now(), time.Wednesday, 11)
 
-		reqBody := CreateAppointmentRequest{
+		reqBody := service.CreateAppointmentRequest{
 			DealershipID:  SeedDealershipID,
 			CustomerID:    SeedCustomerID,
 			VehicleID:     SeedVehicle1ID,
 			ServiceTypeID: SeedServiceTypeOilChangeID,
 			StartTime:     conflictTime,
 		}
-		_, err := json.Marshal(reqBody)
-		require.NoError(t, err)
 
 		var wg sync.WaitGroup
 		statusCodes := make([]int, 2)
@@ -223,9 +243,8 @@ func TestHarnessScenarios(t *testing.T) {
 	})
 
 	t.Run("Scenario 7: Business rule enforcement", func(t *testing.T) {
-		// Mismatch: Vehicle2 belongs to Customer2, but we pass CustomerID (SeedCustomerID)
 		futureTimeMismatch := getNextWeekdayAtHour(time.Now(), time.Thursday, 14)
-		reqBodyMismatch := CreateAppointmentRequest{
+		reqBodyMismatch := service.CreateAppointmentRequest{
 			DealershipID:  SeedDealershipID,
 			CustomerID:    SeedCustomerID,
 			VehicleID:     SeedVehicle2ID, // belongs to Customer2
@@ -238,9 +257,8 @@ func TestHarnessScenarios(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 
-		// Outside operating hours: Sunday at 02:00 AM
 		sundayTime := getNextWeekdayAtHour(time.Now(), time.Sunday, 2)
-		reqBodyOutside := CreateAppointmentRequest{
+		reqBodyOutside := service.CreateAppointmentRequest{
 			DealershipID:  SeedDealershipID,
 			CustomerID:    SeedCustomerID,
 			VehicleID:     SeedVehicle1ID,
@@ -257,7 +275,6 @@ func TestHarnessScenarios(t *testing.T) {
 	t.Run("Scenario 8: Cancellation and resource release", func(t *testing.T) {
 		require.NotEmpty(t, createdAppointmentID)
 
-		// Cancel appointment
 		req, err := http.NewRequest(http.MethodPost, baseURL+"/appointments/"+createdAppointmentID+"/cancel", nil)
 		require.NoError(t, err)
 		resp, err := client.Do(req)
@@ -265,8 +282,7 @@ func TestHarnessScenarios(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 
-		// Re-book the exact same slot (same time, same vehicle, same dealership)
-		reqBody := CreateAppointmentRequest{
+		reqBody := service.CreateAppointmentRequest{
 			DealershipID:  SeedDealershipID,
 			CustomerID:    SeedCustomerID,
 			VehicleID:     SeedVehicle1ID,

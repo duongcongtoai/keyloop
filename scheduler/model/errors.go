@@ -1,4 +1,4 @@
-package scheduler
+package model
 
 import (
 	"errors"
@@ -24,3 +24,6 @@ var ErrNoEligibleTechnician = errors.New("no eligible technician available")
 
 // ErrNoEligibleBay is returned when no compatible and available service bay is found.
 var ErrNoEligibleBay = errors.New("no eligible service bay available")
+
+// ErrOperatingHoursViolation is returned when an appointment requested time violates dealership operating hours.
+var ErrOperatingHoursViolation = errors.New("appointment time violates operating hours")

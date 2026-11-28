@@ -3,23 +3,22 @@ package scheduler
 import (
 	"context"
 	"fmt"
-	"time"
-
-	"github.com/google/uuid"
 
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
+	"github.com/duongcongtoai/helper/scheduler/model"
+	"github.com/google/uuid"
 )
 
-// SeedDealershipID is the test dealership UUID.
+// SeedDealershipID is the primary test dealership UUID.
 var SeedDealershipID = uuid.MustParse("11111111-1111-1111-1111-111111111111")
 
-// SeedServiceTypeOilChangeID is the oil change service type UUID.
+// SeedServiceTypeOilChangeID is the test oil change service type UUID.
 var SeedServiceTypeOilChangeID = uuid.MustParse("22222222-2222-2222-2222-222222222221")
 
-// SeedServiceTypeBrakeID is the brake inspection service type UUID.
+// SeedServiceTypeBrakeID is the test brake service type UUID.
 var SeedServiceTypeBrakeID = uuid.MustParse("22222222-2222-2222-2222-222222222222")
 
-// SeedServiceTypeMajorID is the major service type UUID.
+// SeedServiceTypeMajorID is the test major service type UUID.
 var SeedServiceTypeMajorID = uuid.MustParse("22222222-2222-2222-2222-222222222223")
 
 // SeedCustomerID is the primary test customer UUID.
@@ -46,12 +45,23 @@ var SeedBay1ID = uuid.MustParse("66666666-6666-6666-6666-666666666661")
 // SeedBay2ID is the secondary test service bay UUID.
 var SeedBay2ID = uuid.MustParse("66666666-6666-6666-6666-666666666662")
 
-// SeedData seeds the database with initial test entities.
+// SeedData seeds the database with initial test entities idempotently.
 func SeedData(ctx context.Context, provider dbprovider.Provider) error {
 	return provider.Transaction(ctx, func(txCtx context.Context) error {
 		db := provider.GetDB(txCtx)
 
-		dealership := Dealership{
+		// 1. Clean up existing seeded schedule rows to ensure idempotency
+		if err := db.Where("dealership_id = ?", SeedDealershipID).Delete(&model.DealershipOperatingHours{}).Error; err != nil {
+			return fmt.Errorf("failed to delete existing operating hours: %w", err)
+		}
+		if err := db.Where("technician_id IN ?", []uuid.UUID{SeedTech1ID, SeedTech2ID}).Delete(&model.TechnicianWorkSchedule{}).Error; err != nil {
+			return fmt.Errorf("failed to delete existing technician work schedules: %w", err)
+		}
+		if err := db.Where("service_bay_id IN ?", []uuid.UUID{SeedBay1ID, SeedBay2ID}).Delete(&model.ServiceBayWorkSchedule{}).Error; err != nil {
+			return fmt.Errorf("failed to delete existing service bay work schedules: %w", err)
+		}
+
+		dealership := model.Dealership{
 			ID:       SeedDealershipID,
 			Name:     "Berlin Central Dealership",
 			Timezone: "Europe/Berlin",
@@ -61,98 +71,140 @@ func SeedData(ctx context.Context, provider dbprovider.Provider) error {
 		}
 
 		for weekday := int16(1); weekday <= 7; weekday++ {
-			oh := DealershipOperatingHours{
-				ID:           uuid.New(),
+			ohID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("operating-hours-%s-%d", SeedDealershipID, weekday)))
+			oh := model.DealershipOperatingHours{
+				ID:           ohID,
 				DealershipID: SeedDealershipID,
 				Weekday:      weekday,
-				StartTime:    time.Date(2000, 1, 1, 8, 0, 0, 0, time.UTC),
-				EndTime:      time.Date(2000, 1, 1, 18, 0, 0, 0, time.UTC),
+				StartTime:    model.ClockTime{Hour: 8},
+				EndTime:      model.ClockTime{Hour: 18},
 			}
-			db.Save(&oh)
+			if err := db.Save(&oh).Error; err != nil {
+				return fmt.Errorf("failed to seed operating hours: %w", err)
+			}
 		}
 
-		services := []ServiceType{
-			{ID: SeedServiceTypeOilChangeID, Name: "Oil Change", DurationMinutes: 30},
-			{ID: SeedServiceTypeBrakeID, Name: "Brake Inspection", DurationMinutes: 45},
-			{ID: SeedServiceTypeMajorID, Name: "Major Service", DurationMinutes: 180},
+		services := []model.ServiceType{
+			{ID: SeedServiceTypeOilChangeID, Name: "Oil Change", DurationMinutes: 45},
+			{ID: SeedServiceTypeBrakeID, Name: "Brake Service", DurationMinutes: 90},
+			{ID: SeedServiceTypeMajorID, Name: "Major Inspection", DurationMinutes: 180},
 		}
-		for _, svc := range services {
-			if err := db.Save(&svc).Error; err != nil {
+
+		for _, st := range services {
+			if err := db.Save(&st).Error; err != nil {
 				return fmt.Errorf("failed to seed service type: %w", err)
 			}
 		}
 
-		cust1 := Customer{ID: SeedCustomerID, Name: "Alice Smith", Email: nil}
-		cust2 := Customer{ID: SeedCustomer2ID, Name: "Bob Jones", Email: nil}
-		db.Save(&cust1)
-		db.Save(&cust2)
+		cust1 := model.Customer{ID: SeedCustomerID, Name: "Alice Smith", Email: nil}
+		cust2 := model.Customer{ID: SeedCustomer2ID, Name: "Bob Jones", Email: nil}
+		if err := db.Save(&cust1).Error; err != nil {
+			return fmt.Errorf("failed to seed customer 1: %w", err)
+		}
+		if err := db.Save(&cust2).Error; err != nil {
+			return fmt.Errorf("failed to seed customer 2: %w", err)
+		}
 
-		veh1 := Vehicle{ID: SeedVehicle1ID, CustomerID: SeedCustomerID, RegistrationNumber: "B-AB-1234", Make: nil, Model: nil}
-		veh2 := Vehicle{ID: SeedVehicle2ID, CustomerID: SeedCustomer2ID, RegistrationNumber: "B-CD-5678", Make: nil, Model: nil}
-		db.Save(&veh1)
-		db.Save(&veh2)
+		veh1 := model.Vehicle{ID: SeedVehicle1ID, CustomerID: SeedCustomerID, RegistrationNumber: "B-AB-1234", Make: nil, Model: nil}
+		veh2 := model.Vehicle{ID: SeedVehicle2ID, CustomerID: SeedCustomer2ID, RegistrationNumber: "B-CD-5678", Make: nil, Model: nil}
+		if err := db.Save(&veh1).Error; err != nil {
+			return fmt.Errorf("failed to seed vehicle 1: %w", err)
+		}
+		if err := db.Save(&veh2).Error; err != nil {
+			return fmt.Errorf("failed to seed vehicle 2: %w", err)
+		}
 
-		// Resources
-		resTech1 := Resource{ID: SeedTech1ID, DealershipID: SeedDealershipID, ResourceType: "TECHNICIAN", Status: "ACTIVE"}
-		resTech2 := Resource{ID: SeedTech2ID, DealershipID: SeedDealershipID, ResourceType: "TECHNICIAN", Status: "ACTIVE"}
-		resBay1 := Resource{ID: SeedBay1ID, DealershipID: SeedDealershipID, ResourceType: "SERVICE_BAY", Status: "ACTIVE"}
-		resBay2 := Resource{ID: SeedBay2ID, DealershipID: SeedDealershipID, ResourceType: "SERVICE_BAY", Status: "ACTIVE"}
+		resTech1 := model.Resource{ID: SeedTech1ID, DealershipID: SeedDealershipID, ResourceType: "TECHNICIAN", Status: "ACTIVE"}
+		resTech2 := model.Resource{ID: SeedTech2ID, DealershipID: SeedDealershipID, ResourceType: "TECHNICIAN", Status: "ACTIVE"}
+		resBay1 := model.Resource{ID: SeedBay1ID, DealershipID: SeedDealershipID, ResourceType: "SERVICE_BAY", Status: "ACTIVE"}
+		resBay2 := model.Resource{ID: SeedBay2ID, DealershipID: SeedDealershipID, ResourceType: "SERVICE_BAY", Status: "ACTIVE"}
 
-		db.Save(&resTech1)
-		db.Save(&resTech2)
-		db.Save(&resBay1)
-		db.Save(&resBay2)
+		if err := db.Save(&resTech1).Error; err != nil {
+			return fmt.Errorf("failed to seed resource tech 1: %w", err)
+		}
+		if err := db.Save(&resTech2).Error; err != nil {
+			return fmt.Errorf("failed to seed resource tech 2: %w", err)
+		}
+		if err := db.Save(&resBay1).Error; err != nil {
+			return fmt.Errorf("failed to seed resource bay 1: %w", err)
+		}
+		if err := db.Save(&resBay2).Error; err != nil {
+			return fmt.Errorf("failed to seed resource bay 2: %w", err)
+		}
 
-		tech1 := Technician{ResourceID: SeedTech1ID, Name: "John Mechanic"}
-		tech2 := Technician{ResourceID: SeedTech2ID, Name: "Jane Expert"}
-		db.Save(&tech1)
-		db.Save(&tech2)
+		tech1 := model.Technician{ResourceID: SeedTech1ID, Name: "John Mechanic"}
+		tech2 := model.Technician{ResourceID: SeedTech2ID, Name: "Jane Expert"}
+		if err := db.Save(&tech1).Error; err != nil {
+			return fmt.Errorf("failed to seed technician 1: %w", err)
+		}
+		if err := db.Save(&tech2).Error; err != nil {
+			return fmt.Errorf("failed to seed technician 2: %w", err)
+		}
 
-		bay1 := ServiceBay{ResourceID: SeedBay1ID, Name: "Bay 1", BayType: "GENERAL"}
-		bay2 := ServiceBay{ResourceID: SeedBay2ID, Name: "Bay 2", BayType: "HEAVY"}
-		db.Save(&bay1)
-		db.Save(&bay2)
+		bay1 := model.ServiceBay{ResourceID: SeedBay1ID, Name: "Bay 1", BayType: "GENERAL"}
+		bay2 := model.ServiceBay{ResourceID: SeedBay2ID, Name: "Bay 2", BayType: "HEAVY"}
+		if err := db.Save(&bay1).Error; err != nil {
+			return fmt.Errorf("failed to seed bay 1: %w", err)
+		}
+		if err := db.Save(&bay2).Error; err != nil {
+			return fmt.Errorf("failed to seed bay 2: %w", err)
+		}
 
-		// Qualifications
-		q1 := TechnicianQualification{TechnicianID: SeedTech1ID, ServiceTypeID: SeedServiceTypeOilChangeID, ValidUntil: nil}
-		q2 := TechnicianQualification{TechnicianID: SeedTech1ID, ServiceTypeID: SeedServiceTypeBrakeID, ValidUntil: nil}
-		q3 := TechnicianQualification{TechnicianID: SeedTech2ID, ServiceTypeID: SeedServiceTypeMajorID, ValidUntil: nil}
-		db.Save(&q1)
-		db.Save(&q2)
-		db.Save(&q3)
+		q1 := model.TechnicianQualification{TechnicianID: SeedTech1ID, ServiceTypeID: SeedServiceTypeOilChangeID, ValidUntil: nil}
+		q2 := model.TechnicianQualification{TechnicianID: SeedTech1ID, ServiceTypeID: SeedServiceTypeBrakeID, ValidUntil: nil}
+		q3 := model.TechnicianQualification{TechnicianID: SeedTech2ID, ServiceTypeID: SeedServiceTypeMajorID, ValidUntil: nil}
+		if err := db.Save(&q1).Error; err != nil {
+			return fmt.Errorf("failed to seed qualification 1: %w", err)
+		}
+		if err := db.Save(&q2).Error; err != nil {
+			return fmt.Errorf("failed to seed qualification 2: %w", err)
+		}
+		if err := db.Save(&q3).Error; err != nil {
+			return fmt.Errorf("failed to seed qualification 3: %w", err)
+		}
 
-		// Bay service types
-		bs1 := ServiceBayServiceType{ServiceBayID: SeedBay1ID, ServiceTypeID: SeedServiceTypeOilChangeID}
-		bs2 := ServiceBayServiceType{ServiceBayID: SeedBay1ID, ServiceTypeID: SeedServiceTypeBrakeID}
-		bs3 := ServiceBayServiceType{ServiceBayID: SeedBay2ID, ServiceTypeID: SeedServiceTypeMajorID}
-		db.Save(&bs1)
-		db.Save(&bs2)
-		db.Save(&bs3)
+		bs1 := model.ServiceBayServiceType{ServiceBayID: SeedBay1ID, ServiceTypeID: SeedServiceTypeOilChangeID}
+		bs2 := model.ServiceBayServiceType{ServiceBayID: SeedBay1ID, ServiceTypeID: SeedServiceTypeBrakeID}
+		bs3 := model.ServiceBayServiceType{ServiceBayID: SeedBay2ID, ServiceTypeID: SeedServiceTypeMajorID}
+		if err := db.Save(&bs1).Error; err != nil {
+			return fmt.Errorf("failed to seed bay service type 1: %w", err)
+		}
+		if err := db.Save(&bs2).Error; err != nil {
+			return fmt.Errorf("failed to seed bay service type 2: %w", err)
+		}
+		if err := db.Save(&bs3).Error; err != nil {
+			return fmt.Errorf("failed to seed bay service type 3: %w", err)
+		}
 
-		// Work schedules
 		for _, techID := range []uuid.UUID{SeedTech1ID, SeedTech2ID} {
 			for w := int16(1); w <= 5; w++ {
-				ws := TechnicianWorkSchedule{
-					ID:           uuid.New(),
+				wsID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("tech-schedule-%s-%d", techID, w)))
+				ws := model.TechnicianWorkSchedule{
+					ID:           wsID,
 					TechnicianID: techID,
 					Weekday:      w,
-					StartTime:    "08:00:00",
-					EndTime:      "17:00:00",
+					StartTime:    model.ClockTime{Hour: 8},
+					EndTime:      model.ClockTime{Hour: 17},
 				}
-				db.Save(&ws)
+				if err := db.Save(&ws).Error; err != nil {
+					return fmt.Errorf("failed to seed technician work schedule: %w", err)
+				}
 			}
 		}
 
 		for _, bayID := range []uuid.UUID{SeedBay1ID, SeedBay2ID} {
 			for w := int16(1); w <= 5; w++ {
-				bws := ServiceBayWorkSchedule{
-					ID:           uuid.New(),
+				bwsID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("bay-schedule-%s-%d", bayID, w)))
+				bws := model.ServiceBayWorkSchedule{
+					ID:           bwsID,
 					ServiceBayID: bayID,
 					Weekday:      w,
-					StartTime:    "08:00:00",
-					EndTime:      "18:00:00",
+					StartTime:    model.ClockTime{Hour: 8},
+					EndTime:      model.ClockTime{Hour: 18},
 				}
-				db.Save(&bws)
+				if err := db.Save(&bws).Error; err != nil {
+					return fmt.Errorf("failed to seed service bay work schedule: %w", err)
+				}
 			}
 		}
 

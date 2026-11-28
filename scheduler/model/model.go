@@ -1,4 +1,4 @@
-package scheduler
+package model
 
 import (
 	"time"
@@ -29,10 +29,10 @@ type DealershipOperatingHours struct {
 	DealershipID uuid.UUID `gorm:"type:uuid;column:dealership_id"`
 	// Weekday represents the day of the week (Monday=1, ..., Sunday=7).
 	Weekday int16 `gorm:"column:weekday"`
-	// StartTime is the opening time.
-	StartTime time.Time `gorm:"column:start_time"`
-	// EndTime is the closing time.
-	EndTime time.Time `gorm:"column:end_time"`
+	// StartTime is the opening time of day in the dealership's wall clock; no timezone.
+	StartTime ClockTime `gorm:"column:start_time;type:time(6)"`
+	// EndTime is the closing time of day in the dealership's wall clock; no timezone.
+	EndTime ClockTime `gorm:"column:end_time;type:time(6)"`
 }
 
 // TableName returns the table name for DealershipOperatingHours.
@@ -93,10 +93,10 @@ type TechnicianWorkSchedule struct {
 	TechnicianID uuid.UUID `gorm:"type:uuid;column:technician_id"`
 	// Weekday represents the day of the week (Monday=1, ..., Sunday=7).
 	Weekday int16 `gorm:"column:weekday"`
-	// StartTime is the shift start time.
-	StartTime string `gorm:"column:start_time"`
-	// EndTime is the shift end time.
-	EndTime string `gorm:"column:end_time"`
+	// StartTime is the shift start time of day in the dealership's wall clock; no timezone.
+	StartTime ClockTime `gorm:"column:start_time;type:time(6)"`
+	// EndTime is the shift end time of day in the dealership's wall clock; no timezone.
+	EndTime ClockTime `gorm:"column:end_time;type:time(6)"`
 }
 
 // TableName returns the table name for TechnicianWorkSchedule.
@@ -140,10 +140,10 @@ type ServiceBayWorkSchedule struct {
 	ServiceBayID uuid.UUID `gorm:"type:uuid;column:service_bay_id"`
 	// Weekday represents the day of the week (Monday=1, ..., Sunday=7).
 	Weekday int16 `gorm:"column:weekday"`
-	// StartTime is the operating start time.
-	StartTime string `gorm:"column:start_time"`
-	// EndTime is the operating end time.
-	EndTime string `gorm:"column:end_time"`
+	// StartTime is the operating start time of day in the dealership's wall clock; no timezone.
+	StartTime ClockTime `gorm:"column:start_time;type:time(6)"`
+	// EndTime is the operating end time of day in the dealership's wall clock; no timezone.
+	EndTime ClockTime `gorm:"column:end_time;type:time(6)"`
 }
 
 // TableName returns the table name for ServiceBayWorkSchedule.
@@ -260,99 +260,12 @@ type ResourceAllocation struct {
 	TimeRange string `gorm:"column:time_range"`
 	// Status is the allocation status.
 	Status string `gorm:"column:status"`
+	// ResourceType is the joined resources.resource_type ("TECHNICIAN" or "SERVICE_BAY").
+	// It is populated by queries that join resources and is never written.
+	ResourceType string `gorm:"column:resource_type;->"`
 }
 
 // TableName returns the table name for ResourceAllocation.
 func (ResourceAllocation) TableName() string {
 	return "resource_allocations"
-}
-
-// CreateAppointmentRequest is the request payload for booking an appointment.
-type CreateAppointmentRequest struct {
-	// CustomerID is the identifier of the customer requesting the service.
-	CustomerID uuid.UUID `json:"customerId"`
-	// VehicleID is the identifier of the customer's vehicle.
-	VehicleID uuid.UUID `json:"vehicleId"`
-	// DealershipID is the identifier of the target dealership.
-	DealershipID uuid.UUID `json:"dealershipId"`
-	// ServiceTypeID is the identifier of the requested service type.
-	ServiceTypeID uuid.UUID `json:"serviceTypeId"`
-	// StartTime is the requested start timestamp.
-	StartTime time.Time `json:"startTime"`
-}
-
-// AppointmentResources holds allocated resource IDs for an appointment.
-type AppointmentResources struct {
-	// TechnicianID is the allocated technician resource ID.
-	TechnicianID uuid.UUID `json:"technicianId"`
-	// ServiceBayID is the allocated service bay resource ID.
-	ServiceBayID uuid.UUID `json:"serviceBayId"`
-}
-
-// AppointmentResponse is the response structure for appointment details.
-type AppointmentResponse struct {
-	// ID is the unique identifier of the appointment.
-	ID uuid.UUID `json:"id"`
-	// Status is the current status of the appointment.
-	Status string `json:"status"`
-	// CustomerID is the customer identifier.
-	CustomerID uuid.UUID `json:"customerId"`
-	// VehicleID is the vehicle identifier.
-	VehicleID uuid.UUID `json:"vehicleId"`
-	// DealershipID is the dealership identifier.
-	DealershipID uuid.UUID `json:"dealershipId"`
-	// ServiceTypeID is the service type identifier.
-	ServiceTypeID uuid.UUID `json:"serviceTypeId"`
-	// StartTime is the appointment start time.
-	StartTime time.Time `json:"startTime"`
-	// EndTime is the appointment end time.
-	EndTime time.Time `json:"endTime"`
-	// DurationMinutes is the duration in minutes.
-	DurationMinutes int `json:"durationMinutes"`
-	// Resources holds allocated resources.
-	Resources AppointmentResources `json:"resources"`
-	// CreatedAt is the creation timestamp.
-	CreatedAt time.Time `json:"createdAt"`
-}
-
-// CheckAvailabilityRequest is the request payload to check resource availability.
-type CheckAvailabilityRequest struct {
-	// DealershipID is the target dealership identifier.
-	DealershipID uuid.UUID `json:"dealershipId"`
-	// ServiceTypeID is the service type identifier.
-	ServiceTypeID uuid.UUID `json:"serviceTypeId"`
-	// StartTime is the desired start time.
-	StartTime time.Time `json:"startTime"`
-}
-
-// AvailabilityResponse is the response structure for availability checks.
-type AvailabilityResponse struct {
-	// Available indicates whether resources are available for booking.
-	Available bool `json:"available"`
-	// DealershipID is the dealership identifier.
-	DealershipID uuid.UUID `json:"dealershipId"`
-	// ServiceTypeID is the service type identifier.
-	ServiceTypeID uuid.UUID `json:"serviceTypeId"`
-	// StartTime is the start time.
-	StartTime time.Time `json:"startTime"`
-	// EndTime is the end time.
-	EndTime time.Time `json:"endTime"`
-	// DurationMinutes is the duration in minutes.
-	DurationMinutes int `json:"durationMinutes"`
-	// CandidateTechnicians lists eligible and available technician IDs.
-	CandidateTechnicians []uuid.UUID `json:"candidateTechnicians"`
-	// CandidateServiceBays lists eligible and available service bay IDs.
-	CandidateServiceBays []uuid.UUID `json:"candidateServiceBays"`
-	// Reason provides explanation if resources are unavailable.
-	Reason string `json:"reason,omitempty"`
-}
-
-// AppointmentFilter defines filters for listing appointments.
-type AppointmentFilter struct {
-	// CustomerID filters appointments by customer ID.
-	CustomerID *uuid.UUID `json:"customerId,omitempty"`
-	// DealershipID filters appointments by dealership ID.
-	DealershipID *uuid.UUID `json:"dealershipId,omitempty"`
-	// Status filters appointments by status.
-	Status *string `json:"status,omitempty"`
 }

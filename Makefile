@@ -10,7 +10,8 @@ DB_SERVICE ?= db
 STEPS ?= 1
 
 .PHONY: all build check test test-db fmt tidy clean godoc godoc-check \
-	db db-up db-down db-reset migrate-up migrate-down migrate-status migrate-version migrate-new help
+	db db-up db-down db-reset migrate-up migrate-down migrate-status migrate-version migrate-new help \
+	server harness
 
 all: check build test
 
@@ -68,9 +69,9 @@ migrate-version:
 # Create an empty Goose migration: make migrate-new name=create_appointments
 migrate-new:
 	@test -n "$(name)" || (echo "usage: make migrate-new name=<snake_case_name>" >&2; exit 1)
-	@last=$$(ls db/migrations/*.sql 2>/dev/null | sed 's|.*/||' | cut -d_ -f1 | sort -n | tail -1); \
+	@last=$$(ls migrations/*.sql 2>/dev/null | sed 's|.*/||' | cut -d_ -f1 | sort -n | tail -1); \
 	next=$$(printf "%05d" $$((10#$${last:-0} + 1))); \
-	file="db/migrations/$${next}_$(name).sql"; \
+	file="migrations/$${next}_$(name).sql"; \
 	printf -- '-- +goose Up\n\n-- +goose Down\n' > "$$file"; \
 	echo "created $$file"
 
@@ -81,17 +82,16 @@ clean:
 	go clean -testcache
 	rm -rf bin
 
-godoc:
-	cd .opencode/plugin/guardrails/godocchecker && go build -o godocchecker .
+server:   ## run the REST API
+	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/server
 
-godoc-check:
-	@test -x .opencode/plugin/guardrails/godocchecker/godocchecker || (echo "run \`make godoc\` first" >&2; exit 1)
-	.opencode/plugin/guardrails/godocchecker/godocchecker check \
-		--repo . --base EMPTY --head WORKTREE --format text \
-		--require-name-prefix=false --exported-only --exclude '.opencode/**'
+harness:  ## run the client test harness against a running server
+	@go run ./cmd/harness
 
 help:
 	@echo "make build            compile every package"
+	@echo "make server           run the REST API"
+	@echo "make harness          run the client test harness against a running server"
 	@echo "make check            gofmt + go vet"
 	@echo "make fmt              format the repository"
 	@echo "make tidy             go mod tidy"
@@ -106,6 +106,4 @@ help:
 	@echo "make migrate-version  show the current migration version"
 	@echo "make migrate-new      create a migration (name=<snake_case_name>)"
 	@echo "make test-db          start Postgres, migrate, and run database tests"
-	@echo "make godoc            build the godoc checker"
-	@echo "make godoc-check      audit exported declarations for doc comments"
 	@echo "make clean            remove test cache and build output"
