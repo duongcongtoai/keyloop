@@ -6,7 +6,8 @@ the detail in `docs/patterns.md`.
 ## Package boundaries
 
 - `log` depends only on `zerolog`.
-- `metrics` depends only on Prometheus and gRPC/protobuf.
+- `metrics` depends only on Prometheus. The canary and gRPC helpers were deleted;
+  do not reintroduce them.
 - `db` subpackages may depend on GORM, pgx, and `metrics`, but must not depend on
   `log` or on each other in a cycle.
 - Do not introduce company-internal imports. The module must build with the
@@ -42,7 +43,6 @@ the detail in `docs/patterns.md`.
 - Use `metrics.ResultSuccess` and `metrics.ResultFailure` for result labels.
 - Keep label cardinality low. Do not put versions, IDs, or unbounded values in
   labels.
-- The canary namespace is `helper_canary`.
 
 ## Database
 

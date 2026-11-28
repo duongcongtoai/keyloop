@@ -7,7 +7,7 @@ This repository is a standalone personal Go helper module. It contains only the
 
 ```
 log/                  zerolog logger
-metrics/              Prometheus registration, naming, canary, gRPC sizes
+metrics/              Prometheus registration and naming helpers
 db/cmd/               connection-pool configuration and flags
 db/gorm/              GORM provider, transaction context, logger
 db/metrics/           sql.DB stats collector

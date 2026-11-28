@@ -3,8 +3,7 @@
 Personal Go helper library with three reusable areas and one example service:
 
 - `log/` — `zerolog` console logger.
-- `metrics/` — Prometheus registration helpers, metric-name validation,
-  canary metrics, and a gRPC message-size interceptor.
+- `metrics/` — Prometheus registration helpers and metric-name validation.
 - `db/` — GORM provider, connection-pool metrics, test helpers, and an enum
   mapper.
 - `scheduler/` — appointment-scheduling REST service built on the helpers

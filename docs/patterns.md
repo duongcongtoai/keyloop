@@ -7,7 +7,7 @@ and `db-helper` modules. Follow these when changing the library.
 
 ```
 log/               one package, one file, no internal dependencies
-metrics/           root registration helpers + canary/ + grpc/
+metrics/           root registration helpers and name validation
 db/cmd/            configuration and flags, no database handle
 db/gorm/           connection setup, transaction context, logger
 db/metrics/        database/sql pool metrics
@@ -107,9 +107,10 @@ Rules:
   invalid metric name is a programming error.
 - Use `metrics.ResultSuccess` and `metrics.ResultFailure` for result labels.
 - Keep labels low-cardinality. Never put IDs, versions, or free text in labels.
+- `MustRegisterHistogramVec` uses `prometheus.DefBuckets`; the helper cannot be
+  given a custom bucket set.
 - A metric family that needs custom buckets uses `prometheus.NewHistogramVec`
   directly, then `prometheus.MustRegister`.
-- The canary metric namespace is `helper_canary`.
 
 ## 4. Database and GORM
 
@@ -123,6 +124,8 @@ cfg.AddFlags(flagSet)
 ```
 
 Defaults: 2 idle, 50 open, 2h lifetime, 30m idle time, named-field selects on.
+A process that exposes no flags takes the same values from `cmd.Default()` rather
+than from the zero `Config`, whose `MaxOpenConns` of 0 means an unlimited pool.
 
 ### Opening
 
