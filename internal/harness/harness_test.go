@@ -165,12 +165,17 @@ func TestPrintEmptyDetail(t *testing.T) {
 // is that a nil client yields a complete, working run.
 func TestRunNilClientUsesTheDefaultClient(t *testing.T) {
 	server := newHarnessServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" {
+		switch r.URL.Path {
+		case "/health":
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
-			return
+		case "/metrics":
+			// Scenario 1 also scrapes the exposition, so the double has to
+			// serve the scheduler families the real server exports.
+			_, _ = w.Write([]byte("keyloop_http_requests_in_flight 0\n"))
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("db down"))
 		}
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("db down"))
 	})
 
 	start := time.Now()
@@ -252,15 +257,21 @@ func TestRunServerFailures(t *testing.T) {
 			name: "the server is healthy but returns invalid JSON",
 			newTarget: func(t *testing.T) string {
 				return newHarnessServer(t, func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path == "/health" {
+					switch r.URL.Path {
+					case "/health":
 						_, _ = w.Write([]byte(`{"status":"ok"}`))
-						return
+					case "/metrics":
+						// Scenario 1 reads the exposition as text, so this
+						// route is well-formed too.
+						_, _ = w.Write([]byte("keyloop_http_requests_total{method=\"GET\",operation=\"health\",status=\"200\"} 1\n"))
+					default:
+						// 200 with a body no scenario can decode.
+						_, _ = w.Write([]byte("<html>not json</html>"))
 					}
-					// 200 with a body no scenario can decode.
-					_, _ = w.Write([]byte("<html>not json</html>"))
 				}).URL
 			},
-			// Only /health is well-formed, so scenario 1 passes and the rest fail.
+			// Only /health and /metrics are well-formed, so scenario 1 passes and
+			// the rest fail.
 			wantPassed:       []bool{true, false, false, false, false, false, false, false},
 			wantReference:    "dealerships list is empty or invalid",
 			wantAvailability: "failed to decode response",
@@ -322,6 +333,68 @@ func newHarnessServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return server
+}
+
+// TestRunHealthScenarioChecksMetrics pins the metrics half of scenario 1: the
+// acceptance gate must fail when a healthy server does not export the
+// scheduler's own Prometheus families, so an instrumentation regression cannot
+// pass the run unnoticed.
+func TestRunHealthScenarioChecksMetrics(t *testing.T) {
+	tests := []struct {
+		// name describes what the server does with /metrics.
+		name string
+		// metrics serves the /metrics route; every other route answers the
+		// health probe correctly so only the exposition is under test.
+		metrics func(w http.ResponseWriter)
+		// wantPassed is scenario 1's expected outcome.
+		wantPassed bool
+		// wantDetail is a substring the reported detail must contain.
+		wantDetail string
+	}{
+		{
+			name: "the exposition carries the scheduler series",
+			metrics: func(w http.ResponseWriter) {
+				_, _ = w.Write([]byte("keyloop_http_requests_total{method=\"GET\",operation=\"health\",status=\"200\"} 1\n"))
+			},
+			wantPassed: true,
+			wantDetail: "/metrics exposed keyloop_http_ series",
+		},
+		{
+			name: "the route does not exist",
+			metrics: func(w http.ResponseWriter) {
+				w.WriteHeader(http.StatusNotFound)
+			},
+			wantPassed: false,
+			wantDetail: "metrics expected status 200, got 404",
+		},
+		{
+			name: "the exposition has no scheduler series",
+			metrics: func(w http.ResponseWriter) {
+				_, _ = w.Write([]byte("go_goroutines 12\nprocess_cpu_seconds_total 0.01\n"))
+			},
+			wantPassed: false,
+			wantDetail: "metrics exposition has no keyloop_http_ series",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := newHarnessServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/metrics" {
+					tc.metrics(w)
+					return
+				}
+				_, _ = w.Write([]byte(`{"status":"ok"}`))
+			})
+
+			results, err := Run(context.Background(), server.URL, &http.Client{Timeout: 2 * time.Second})
+
+			require.NoError(t, err)
+			require.Len(t, results, scenarioCount)
+			assert.Equal(t, tc.wantPassed, results[0].Passed, "detail: %s", results[0].Detail)
+			assert.Contains(t, results[0].Detail, tc.wantDetail)
+		})
+	}
 }
 
 // verdicts projects results onto their name and outcome so two runs can be compared

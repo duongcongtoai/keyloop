@@ -55,7 +55,17 @@ func NewBooking(store Store) *Booking {
 }
 
 // CheckAvailability checks if a service slot is available at a dealership.
-func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRequest) (*AvailabilityResponse, error) {
+//
+// The results are named so the deferred counter sees the final outcome:
+// availability_checks_total is incremented exactly once per call with the
+// decided availability, and a call that fails before deciding counts as
+// unavailable rather than being skipped.
+func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRequest) (resp *AvailabilityResponse, err error) {
+	defer func() {
+		available := err == nil && resp != nil && resp.Available
+		availabilityChecksTotal.WithLabelValues(boolLabel(available)).Inc()
+	}()
+
 	dealership, err := s.store.GetDealership(ctx, req.DealershipID)
 	if err != nil {
 		return nil, err
@@ -97,12 +107,16 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 	// only when both candidate lists are non-empty. Technicians are looked up
 	// first, then service bays, so a technician-query failure surfaces before
 	// the bay query runs.
+	searchStart := time.Now()
 	techIDs, err := s.store.FindEligibleTechnicians(ctx, req.DealershipID, req.ServiceTypeID, w)
+	allocationSearchDuration.WithLabelValues(lookupTechnician).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
 		return nil, err
 	}
 
+	searchStart = time.Now()
 	bayIDs, err := s.store.FindEligibleServiceBays(ctx, req.DealershipID, req.ServiceTypeID, w)
+	allocationSearchDuration.WithLabelValues(lookupBay).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +149,15 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 }
 
 // CreateAppointment creates a new appointment if resources are available and within operating hours.
-func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRequest) (*AppointmentResponse, error) {
+//
+// The results are named so the deferred counter sees the final outcome:
+// appointments_total records one increment per call, labelled with the result
+// and the classified failure reason.
+func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRequest) (resp *AppointmentResponse, err error) {
+	defer func() {
+		appointmentsTotal.WithLabelValues(resultLabel(err), appointmentReason(err)).Inc()
+	}()
+
 	dealership, err := s.store.GetDealership(ctx, req.DealershipID)
 	if err != nil {
 		return nil, err
@@ -179,12 +201,16 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 	// Read the candidate lists through the same two store calls the
 	// availability endpoint composes; the service decides bookability from the
 	// list contents.
+	searchStart := time.Now()
 	techIDs, err := s.store.FindEligibleTechnicians(ctx, req.DealershipID, req.ServiceTypeID, w)
+	allocationSearchDuration.WithLabelValues(lookupTechnician).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
 		return nil, err
 	}
 
+	searchStart = time.Now()
 	bayIDs, err := s.store.FindEligibleServiceBays(ctx, req.DealershipID, req.ServiceTypeID, w)
+	allocationSearchDuration.WithLabelValues(lookupBay).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
 		return nil, err
 	}
@@ -286,9 +312,14 @@ func (s *Booking) ListAppointments(ctx context.Context, filter model.Appointment
 	return newAppointmentResponses(appointments, allocations)
 }
 
-// CancelAppointment cancels an appointment.
-func (s *Booking) CancelAppointment(ctx context.Context, id uuid.UUID) error {
-	_, _, err := s.store.GetAppointment(ctx, id)
+// CancelAppointment cancels an appointment. The named result exists for the
+// deferred counter: cancellations_total records one increment per call.
+func (s *Booking) CancelAppointment(ctx context.Context, id uuid.UUID) (err error) {
+	defer func() {
+		cancellationsTotal.WithLabelValues(resultLabel(err)).Inc()
+	}()
+
+	_, _, err = s.store.GetAppointment(ctx, id)
 	if err != nil {
 		return err
 	}

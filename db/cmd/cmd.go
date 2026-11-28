@@ -8,7 +8,9 @@ import (
 	gormio "gorm.io/gorm"
 )
 
-// DB connection configuration
+// Config is the DB connection pool configuration. Build it with Default or bind
+// it with AddFlags: the zero value is dangerous, because a zero MaxOpenConns
+// means an unlimited pool.
 type Config struct {
 	// Maximum idle connections in the connection pool
 	MaxIdleConns int
@@ -28,7 +30,27 @@ const (
 	defaultMaxOpenConns    = 50
 	defaultConnMaxLifetime = 2 * time.Hour
 	defaultConnMaxIdleTime = 30 * time.Minute
+
+	// defaultQueryFields tells GORM to select all model fields by their names.
+	// It is the value both AddFlags defaults to and Default returns, so the two
+	// cannot drift apart.
+	defaultQueryFields = true
 )
+
+// Default returns the documented pool configuration: 2 idle connections, 50
+// open connections, a 2 hour reuse lifetime, a 30 minute idle timeout, and
+// GORM selecting model fields by name. Callers that do not expose flags must
+// still not start from the zero Config, whose MaxOpenConns of 0 means
+// unlimited connections.
+func Default() Config {
+	return Config{
+		MaxIdleConns:    defaultMaxIdleConns,
+		MaxOpenConns:    defaultMaxOpenConns,
+		ConnMaxLifetime: defaultConnMaxLifetime,
+		ConnMaxIdleTime: defaultConnMaxIdleTime,
+		QueryFields:     defaultQueryFields,
+	}
+}
 
 // Add service authentication flags to the given flagset.
 func (cfg *Config) AddFlags(f *flag.FlagSet) {
@@ -36,7 +58,7 @@ func (cfg *Config) AddFlags(f *flag.FlagSet) {
 	f.IntVar(&cfg.MaxOpenConns, "db-max-open-conns", defaultMaxOpenConns, "Sets the maximum number of open connections to the database")
 	f.DurationVar(&cfg.ConnMaxLifetime, "db-conn-max-lifetime", defaultConnMaxLifetime, "Sets the maximum amount of time a DB connection may be reused")
 	f.DurationVar(&cfg.ConnMaxIdleTime, "db-conn-max-idle-time", defaultConnMaxIdleTime, "Sets the maximum amount of time a DB connection may be idle")
-	f.BoolVar(&cfg.QueryFields, "db-query-fields", true, "Tells GORM to select all fields by their names")
+	f.BoolVar(&cfg.QueryFields, "db-query-fields", defaultQueryFields, "Tells GORM to select all fields by their names")
 }
 
 // Apply the configuration to the given DB.

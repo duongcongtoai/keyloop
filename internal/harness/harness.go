@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -169,7 +170,9 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 		return nil, fmt.Errorf("failed to book slot after 5 conflict retries")
 	}
 
-	// 1. GET /health -> 200
+	// 1. GET /health -> 200, and GET /metrics -> 200 carrying the scheduler's
+	// own Prometheus families. The metrics check lives here rather than in a
+	// scenario of its own so the acceptance gate stays at eight scenarios.
 	run("1. Health Check", func() (bool, string) {
 		resp, err := client.Get(baseURL + "/health")
 		if err != nil {
@@ -186,7 +189,23 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 		if res["status"] != "ok" {
 			return false, fmt.Sprintf("expected status 'ok', got '%s'", res["status"])
 		}
-		return true, "health endpoint returned 200 OK with status ok"
+
+		metricsResp, err := client.Get(baseURL + "/metrics")
+		if err != nil {
+			return false, fmt.Sprintf("metrics request error: %v", err)
+		}
+		defer metricsResp.Body.Close()
+		if metricsResp.StatusCode != http.StatusOK {
+			return false, fmt.Sprintf("metrics expected status 200, got %d", metricsResp.StatusCode)
+		}
+		exposition, err := io.ReadAll(metricsResp.Body)
+		if err != nil {
+			return false, fmt.Sprintf("failed to read metrics body: %v", err)
+		}
+		if !strings.Contains(string(exposition), "keyloop_http_") {
+			return false, "metrics exposition has no keyloop_http_ series"
+		}
+		return true, "health endpoint returned 200 OK with status ok, /metrics exposed keyloop_http_ series"
 	})
 
 	// 2. GET /dealerships and GET /service-types -> 200, non-empty arrays

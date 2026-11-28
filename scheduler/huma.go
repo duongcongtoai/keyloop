@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/duongcongtoai/helper/scheduler/model"
 	"github.com/duongcongtoai/helper/scheduler/service"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rs/zerolog"
 )
 
@@ -150,11 +151,19 @@ type healthBody struct {
 // NewMux builds the single application router. Every scheduler route, the
 // OpenAPI document, and the docs UI are served by Huma on top of one
 // http.ServeMux.
+//
+// /metrics is registered directly on the mux as a plain net/http route, so it
+// never becomes a Huma operation and the generated OpenAPI document does not
+// advertise it. The in-flight gauge wraps the whole mux; the RED metrics wrap
+// only Huma operations and are installed before Register, because Huma reads
+// the middleware stack when an operation is registered.
 func NewMux(svc *service.Booking, logger zerolog.Logger) http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.Handler())
 	api := humago.New(mux, NewConfig())
+	api.UseMiddleware(redMiddleware())
 	Register(api, svc, logger)
-	return mux
+	return inFlightMiddleware(mux)
 }
 
 // Register installs every scheduler operation on api: the health probe,

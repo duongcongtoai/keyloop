@@ -4,18 +4,20 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	dbcmd "github.com/duongcongtoai/helper/db/cmd"
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
 	"github.com/duongcongtoai/helper/db/migrate"
 	"github.com/duongcongtoai/helper/log"
 	"github.com/duongcongtoai/helper/scheduler"
 	"github.com/duongcongtoai/helper/scheduler/model"
 	"github.com/duongcongtoai/helper/scheduler/service"
-	"gorm.io/driver/postgres"
 	gormio "gorm.io/gorm"
 )
 
@@ -40,15 +42,18 @@ func main() {
 
 	ctx := context.Background()
 
-	logger.Info().Str("dsn", databaseURL).Msg("connecting to database")
-	gormDB, err := gormio.Open(postgres.Open(databaseURL), &gormio.Config{
-		Logger: dbprovider.NewLogger(logger),
-	})
+	logger.Info().Str("dsn", redactDSN(databaseURL)).Msg("connecting to database")
+	// OpenAndInitializeDB applies the pool configuration and registers the
+	// database/sql connection-pool collector, so the exported metrics include
+	// go_db_stats_connections_* from the first scrape.
+	cfg := dbcmd.Default()
+	gormConfig := &gormio.Config{Logger: dbprovider.NewLogger(logger)}
+	provider, err := dbprovider.OpenAndInitializeDB(ctx, databaseURL, "", gormConfig, &cfg)
 	if err != nil {
 		logger.Fatal().Err(err).Msg("failed to connect to database")
 	}
 
-	sqlDB, err := gormDB.DB()
+	sqlDB, err := provider.GetDB(context.Background()).DB()
 	if err != nil {
 		logger.Fatal().Err(err).Msg("failed to retrieve underlying sql.DB")
 	}
@@ -57,8 +62,6 @@ func main() {
 	if err := migrate.Up(ctx, sqlDB); err != nil {
 		logger.Fatal().Err(err).Msg("failed to apply database migrations")
 	}
-
-	provider := dbprovider.New(gormDB)
 
 	store := model.NewGormStore(&provider)
 	svc := service.NewBooking(store)
@@ -94,4 +97,47 @@ func main() {
 	} else {
 		logger.Info().Msg("HTTP server stopped gracefully")
 	}
+}
+
+// redactedDSN is the fixed string redactDSN logs for a database URL it cannot
+// parse. The unparsable text is never echoed: a libpq keyword string such as
+// "host=db password=secret" does not parse as a URL, and that string is exactly
+// where a plaintext password lives.
+const redactedDSN = "postgres://<redacted>"
+
+// redactDSN strips the credentials out of a database URL so the startup log can
+// name the target without leaking a password, which docs/patterns.md §2 forbids.
+// The user info and every query parameter whose name contains "password" are
+// dropped; scheme, host, port, database name, and the remaining query parameters
+// stay, so an operator can still tell which database the server dialed.
+//
+// An empty URL stays empty: there is nothing to redact and nothing to leak. A
+// value that does not parse as a URL, or that parses without a scheme, becomes
+// the fixed redactedDSN instead of the input.
+func redactDSN(databaseURL string) string {
+	if databaseURL == "" {
+		return ""
+	}
+
+	parsed, err := url.Parse(databaseURL)
+	if err != nil || parsed.Scheme == "" {
+		return redactedDSN
+	}
+
+	// Clearing User removes both the user name and the password.
+	parsed.User = nil
+
+	query := parsed.Query()
+	stripped := false
+	for name := range query {
+		if strings.Contains(strings.ToLower(name), "password") {
+			query.Del(name)
+			stripped = true
+		}
+	}
+	if stripped {
+		parsed.RawQuery = query.Encode()
+	}
+
+	return parsed.String()
 }
