@@ -9,7 +9,7 @@ COMPOSE ?= docker compose
 DB_SERVICE ?= db
 STEPS ?= 1
 
-.PHONY: all build check test test-db fmt tidy clean godoc godoc-check \
+.PHONY: all build check test test-db fmt tidy clean \
 	db db-up db-down db-reset migrate-up migrate-down migrate-status migrate-version migrate-new help \
 	server harness
 
