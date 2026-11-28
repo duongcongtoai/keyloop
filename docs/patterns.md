@@ -19,6 +19,7 @@ cmd/migrate/       migration CLI
 cmd/seed/          explicit seeding CLI: migrations plus the development data
 cmd/openapi/       OpenAPI document generator
 cmd/harness/       acceptance gate: builds and starts a server, then runs the scenarios
+cmd/covermerge/    merges the unit-test and harness text coverage profiles
 internal/harness/  the eight HTTP acceptance scenarios and their report
 internal/seed/     seed UUID constants and SeedData, importable without the server
 openapi/           generated OpenAPI document (committed)
@@ -192,6 +193,14 @@ writes.
   `TEST_DATABASE_URL`.
 - A database test must skip or fail clearly when the URL is unavailable; never
   silently pass.
+- Coverage is produced by `make cover`: `make test` writes `make_test.out`, and the
+  harness writes `cover-harness.out` from the server it manages. That server is
+  built with `go build -cover`, so its counters land in a `GOCOVERDIR` directory
+  which `go tool covdata textfmt` turns into a text profile.
+- `cmd/covermerge` merges those two text profiles into `cover-combined.out`, and
+  is standard-library only by design: `go tool covdata merge` combines binary
+  directories and `go tool cover` cannot merge text profiles, so there is no
+  third-party merge tool to reach for.
 - Run the full verification:
 
 ```bash

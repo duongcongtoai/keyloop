@@ -52,6 +52,29 @@ applies migrations, and runs database tests.
 See `AGENTS.md` for the repository guide and `docs/patterns.md` for the coding
 patterns.
 
+## Coverage
+
+```bash
+make cover   # unit tests plus the HTTP scenarios, merged into one profile
+```
+
+`make cover` runs `make test`, which writes `make_test.out` from the unit tests, and
+then runs the harness with `-coverprofile cover-harness.out`. In managed mode the
+harness builds the server with `-cover`, so the counters the server collects in
+`GOCOVERDIR` are converted with `go tool covdata textfmt` and that profile covers
+the eight HTTP scenarios. `cmd/covermerge` folds the two text profiles into
+`cover-combined.out` — blocks are keyed by file and source range, and in `mode: set`
+a block either profile covered stays covered — and the target ends by printing the
+combined total.
+
+```bash
+go tool cover -func=cover-combined.out   # percentage per function
+go tool cover -html=cover-combined.out   # annotated source in a browser
+```
+
+The file names are variables (`make cover COVER_HARNESS=... COVER_COMBINED=...`)
+and all three profiles are gitignored.
+
 ## Migrations
 
 SQL migrations live in the top-level `migrations/` directory and use Goose annotations:

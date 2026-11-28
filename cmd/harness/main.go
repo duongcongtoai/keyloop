@@ -9,10 +9,17 @@
 // runs the scenarios against that server without touching any process, which is
 // how a deployed or staging environment is verified.
 //
+// Managed mode can additionally instrument the server it builds: -coverprofile
+// compiles it with -cover, points the process at a $GOCOVERDIR inside the
+// temporary directory, and converts the coverage data the server flushes as it
+// exits into a Go text coverage profile at the requested path. The flag is
+// rejected in external mode, where the command owns no process.
+//
 // Exit codes: 0 when every scenario passed, 1 when the scenarios ran and at least
 // one failed, and 2 on an infrastructure failure (build, start, readiness, a
-// harness transport error, or an interrupt that stopped the run). In external
-// mode only a transport error can produce 2.
+// harness transport error, a coverage profile that could not be written, or an
+// interrupt that stopped the run). In external mode only a transport error can
+// produce 2.
 package main
 
 import (
@@ -46,7 +53,8 @@ const (
 	exitScenarioFailed = 1
 	// exitInfraFailed means the run could not judge the scenarios: the build
 	// failed, the managed server did not start or did not become ready, a
-	// request could not be made at all, or the run was interrupted.
+	// request could not be made at all, a coverage profile could not be written,
+	// or the run was interrupted.
 	exitInfraFailed = 2
 )
 
@@ -83,6 +91,19 @@ const (
 	binName = "server"
 	// logName is the captured server output inside the temporary directory.
 	logName = "server.log"
+	// coverDirName is the directory inside the temporary directory that holds the
+	// binary coverage data an instrumented server writes, and that is handed to it
+	// as $GOCOVERDIR. The tool refuses to write when the directory is missing.
+	coverDirName = "covdata"
+	// covmetaPrefix names the files an instrumented binary writes when it flushes
+	// coverage data at exit. A $GOCOVERDIR without one holds nothing to convert.
+	covmetaPrefix = "covmeta."
+	// covdataTextfmt is the `go tool covdata` subcommand that turns binary
+	// coverage data into the standard Go text profile format.
+	covdataTextfmt = "textfmt"
+	// coverDirMode is the permission of the coverage directory: the server process
+	// has to be able to write its data into it.
+	coverDirMode = 0o755
 	// healthPath is the endpoint waitReady polls.
 	healthPath = "/health"
 )
@@ -102,6 +123,9 @@ type config struct {
 	timeout time.Duration
 	// keepLogs retains the temporary directory and prints its path.
 	keepLogs bool
+	// coverprofile is the path a managed run writes a Go text coverage profile of
+	// the server it builds to; empty instruments nothing and converts nothing.
+	coverprofile string
 }
 
 // main resolves the flags and runs the scenarios in the mode the -url flag (or
@@ -162,6 +186,9 @@ func parseFlags(args []string) (config, error) {
 		"deadline for the whole run, including the build and every scenario")
 	fs.BoolVar(&cfg.keepLogs, "keep-logs", false,
 		"managed mode: keep the temporary directory and print its path instead of removing it")
+	fs.StringVar(&cfg.coverprofile, "coverprofile", "",
+		"managed mode: write a Go text coverage profile of the server to this path "+
+			"(builds the server with -cover and converts $GOCOVERDIR with go tool covdata textfmt)")
 
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
@@ -177,6 +204,9 @@ func parseFlags(args []string) (config, error) {
 	}
 	if cfg.serverURL == "" && cfg.databaseURL == "" {
 		return cfg, errors.New("-database-url must not be empty in managed mode")
+	}
+	if cfg.coverprofile != "" && cfg.serverURL != "" {
+		return cfg, errors.New("-coverprofile requires managed mode (do not pass -url)")
 	}
 	return cfg, nil
 }
@@ -217,8 +247,24 @@ func runManaged(ctx context.Context, cfg config, stdout, stderr io.Writer) (code
 		}()
 	}
 
+	// The coverage setup happens before anything is built: the profile path is
+	// resolved so a path the harness cannot use fails without costing a build and a
+	// server lifetime, and it stays anchored to the harness's working directory
+	// rather than to the temporary directory the run removes. The directory has to
+	// exist before the process starts, or the instrumented binary emits nothing.
+	var profilePath string
+	coverDir := ""
+	if cfg.coverprofile != "" {
+		if profilePath, err = filepath.Abs(cfg.coverprofile); err != nil {
+			return exitInfraFailed, fmt.Errorf("resolve -coverprofile %s: %w", cfg.coverprofile, err)
+		}
+		if coverDir, err = prepareCoverDir(dir); err != nil {
+			return exitInfraFailed, err
+		}
+	}
+
 	_, _ = fmt.Fprintln(stdout, "building ./cmd/server")
-	bin, err := buildServer(ctx, dir)
+	bin, err := buildServer(ctx, dir, coverDir != "")
 	if err != nil {
 		return exitInfraFailed, err
 	}
@@ -232,7 +278,7 @@ func runManaged(ctx context.Context, cfg config, stdout, stderr io.Writer) (code
 
 	logPath := filepath.Join(dir, logName)
 	_, _ = fmt.Fprintf(stdout, "starting server on 127.0.0.1:%d, logging to %s\n", port, logPath)
-	srv, err := startServer(ctx, bin, logPath, cfg.databaseURL, port)
+	srv, err := startServer(ctx, bin, logPath, cfg.databaseURL, port, coverDir)
 	if err != nil {
 		return exitInfraFailed, err
 	}
@@ -251,6 +297,20 @@ func runManaged(ctx context.Context, cfg config, stdout, stderr io.Writer) (code
 		}
 		if cerr := srv.closeLog(); cerr != nil {
 			_, _ = fmt.Fprintf(stderr, "harness: closing the server log: %v\n", cerr)
+		}
+		// The instrumented server flushes its coverage data as it exits, so the
+		// conversion has to happen after stopServer and, because the data lives in
+		// the temporary directory, before the cleanup defer above removes it. A
+		// conversion failure is an infrastructure failure only when the run itself
+		// passed; a scenario failure stays a scenario failure.
+		if coverDir != "" {
+			if xerr := exportCoverage(ctx, coverDir, profilePath, stdout); xerr != nil {
+				_, _ = fmt.Fprintf(stderr, "harness: writing the coverage profile: %v\n", xerr)
+				if code == exitSuccess {
+					code = exitInfraFailed
+					err = errors.Join(err, xerr)
+				}
+			}
 		}
 		if code != exitSuccess {
 			printLogTail(stderr, srv.logPath, tailLines)
@@ -289,11 +349,13 @@ func runScenarios(ctx context.Context, baseURL string, stdout io.Writer) (int, e
 	return exitSuccess, nil
 }
 
-// buildServer compiles ./cmd/server into dir and returns the binary path. The
-// error carries the compiler output so the caller can print it verbatim.
-func buildServer(ctx context.Context, dir string) (string, error) {
+// buildServer compiles ./cmd/server into dir and returns the binary path. With
+// cover set the binary is instrumented, so it writes coverage data to $GOCOVERDIR
+// as it exits. The error carries the compiler output so the caller can print it
+// verbatim.
+func buildServer(ctx context.Context, dir string, cover bool) (string, error) {
 	bin := filepath.Join(dir, binName)
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/server")
+	cmd := exec.CommandContext(ctx, "go", buildArgs(bin, cover)...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -304,6 +366,83 @@ func buildServer(ctx context.Context, dir string) (string, error) {
 		return "", fmt.Errorf("build ./cmd/server: %w", err)
 	}
 	return bin, nil
+}
+
+// buildArgs returns the argument vector for the `go` command that compiles
+// ./cmd/server into bin. Coverage instrumentation is the only variation: -cover
+// instruments every package of this module by default, so no -coverpkg is needed.
+func buildArgs(bin string, cover bool) []string {
+	args := []string{"build"}
+	if cover {
+		args = append(args, "-cover")
+	}
+	return append(args, "-o", bin, "./cmd/server")
+}
+
+// prepareCoverDir creates the directory an instrumented server writes its binary
+// coverage data into and returns its absolute path. The tool prints a warning and
+// emits nothing when $GOCOVERDIR is missing, so the directory has to exist before
+// the process starts.
+func prepareCoverDir(dir string) (string, error) {
+	coverDir := filepath.Join(dir, coverDirName)
+	if err := os.MkdirAll(coverDir, coverDirMode); err != nil {
+		return "", fmt.Errorf("create the coverage directory %s: %w", coverDir, err)
+	}
+	return coverDir, nil
+}
+
+// hasCovmeta reports whether coverDir holds at least one covmeta.* file, the
+// marker an instrumented binary leaves when it flushes coverage data at exit. A
+// directory that cannot be read is an error: the caller cannot tell whether there
+// was anything to convert.
+func hasCovmeta(coverDir string) (bool, error) {
+	entries, err := os.ReadDir(coverDir)
+	if err != nil {
+		return false, fmt.Errorf("read the coverage directory %s: %w", coverDir, err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), covmetaPrefix) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// textfmtArgs returns the argument vector for the `go` command that converts the
+// binary coverage data in coverDir into the text profile at profilePath. The
+// profile keeps the module import paths the test profiles use.
+func textfmtArgs(coverDir, profilePath string) []string {
+	return []string{"tool", "covdata", covdataTextfmt, "-i", coverDir, "-o", profilePath}
+}
+
+// exportCoverage writes the Go text coverage profile of the managed server to
+// profilePath, converting what the instrumented process left in coverDir. A
+// directory without a covmeta.* file means nothing was flushed, which happens when
+// the server never reached its exit path; that is reported on stdout rather than
+// failed, because there is nothing to write. The error carries the converter's
+// output so the caller can print it verbatim.
+func exportCoverage(ctx context.Context, coverDir, profilePath string, stdout io.Writer) error {
+	have, err := hasCovmeta(coverDir)
+	if err != nil {
+		return err
+	}
+	if !have {
+		_, _ = fmt.Fprintf(stdout, "the server wrote no coverage data; skipping %s\n", profilePath)
+		return nil
+	}
+
+	cmd := exec.CommandContext(ctx, "go", textfmtArgs(coverDir, profilePath)...)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		if detail := strings.TrimSpace(out.String()); detail != "" {
+			return fmt.Errorf("convert the coverage profile: %w\n%s", err, detail)
+		}
+		return fmt.Errorf("convert the coverage profile: %w", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "coverage profile written to %s\n", profilePath)
+	return nil
 }
 
 // pickPort returns a TCP port that is free on the loopback interface at the time
@@ -343,8 +482,9 @@ type server struct {
 
 // startServer creates logPath, launches bin with DATABASE_URL, PORT and
 // LOG_LEVEL=info in its environment, and returns the running server. Both stdout
-// and stderr go to the log file.
-func startServer(ctx context.Context, bin, logPath, databaseURL string, port int) (*server, error) {
+// and stderr go to the log file. A non-empty coverDir also sets GOCOVERDIR, the
+// directory an instrumented binary flushes its coverage data to.
+func startServer(ctx context.Context, bin, logPath, databaseURL string, port int, coverDir string) (*server, error) {
 	logFile, err := os.Create(logPath)
 	if err != nil {
 		return nil, fmt.Errorf("create the server log file: %w", err)
@@ -353,13 +493,7 @@ func startServer(ctx context.Context, bin, logPath, databaseURL string, port int
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	// Appended after os.Environ: os/exec keeps the last value for a key, so these
-	// win over an inherited DATABASE_URL or PORT.
-	cmd.Env = append(os.Environ(),
-		"DATABASE_URL="+databaseURL,
-		"PORT="+strconv.Itoa(port),
-		"LOG_LEVEL=info",
-	)
+	cmd.Env = serverEnv(os.Environ(), databaseURL, port, coverDir)
 	// On cancellation (Ctrl-C or -timeout) ask for a graceful shutdown first.
 	// Windows cannot deliver SIGTERM to a Go process, so kill it there.
 	if runtime.GOOS == "windows" {
@@ -386,6 +520,22 @@ func startServer(ctx context.Context, bin, logPath, databaseURL string, port int
 		close(srv.done)
 	}()
 	return srv, nil
+}
+
+// serverEnv returns the environment handed to a managed server. The values are
+// appended after base, and os/exec keeps the last value for a key, so they win over
+// an inherited DATABASE_URL, PORT, or GOCOVERDIR. An empty coverDir leaves
+// GOCOVERDIR unset, which is what an uninstrumented binary expects.
+func serverEnv(base []string, databaseURL string, port int, coverDir string) []string {
+	env := append(base,
+		"DATABASE_URL="+databaseURL,
+		"PORT="+strconv.Itoa(port),
+		"LOG_LEVEL=info",
+	)
+	if coverDir == "" {
+		return env
+	}
+	return append(env, "GOCOVERDIR="+coverDir)
 }
 
 // stopServer shuts the process down: SIGTERM (Kill on Windows), up to stopGrace to

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -459,14 +460,16 @@ func firstLine(s string) string {
 
 // TestParseFlags covers the documented flag set and the mode selection that
 // replaces the old two-entry-point layout: no -url and no SERVER_URL means manage
-// a server, either one means external mode.
+// a server, either one means external mode, and -coverprofile is only meaningful
+// in the mode that owns a server process.
 func TestParseFlags(t *testing.T) {
 	tests := []struct {
 		// name describes the invocation.
 		name string
-		// urlEnv and dbEnv are the SERVER_URL and DATABASE_URL values.
+		// urlEnv is the SERVER_URL value.
 		urlEnv string
-		dbEnv  string
+		// dbEnv is the DATABASE_URL value.
+		dbEnv string
 		// args are the command-line arguments.
 		args []string
 		// want is the expected config for a successful parse.
@@ -557,6 +560,41 @@ func TestParseFlags(t *testing.T) {
 			args:    []string{"-database-url", ""},
 			wantErr: "-database-url must not be empty in managed mode",
 		},
+		{
+			// Coverage is off unless it is asked for: the build stays uninstrumented
+			// and no GOCOVERDIR is handed to the server.
+			name: "no coverprofile leaves coverage unset",
+			args: []string{"-port", "18080"},
+			want: config{
+				databaseURL:  defaultDatabaseURL,
+				port:         18080,
+				readyTimeout: defaultReadyTimeout,
+				timeout:      defaultRunTimeout,
+			},
+		},
+		{
+			name: "the coverprofile flag is parsed in managed mode",
+			args: []string{"-coverprofile", "cover-harness.out"},
+			want: config{
+				databaseURL:  defaultDatabaseURL,
+				readyTimeout: defaultReadyTimeout,
+				timeout:      defaultRunTimeout,
+				coverprofile: "cover-harness.out",
+			},
+		},
+		{
+			// The harness owns no process in external mode, so there is nothing to
+			// instrument: the combination is refused rather than silently ignored.
+			name:    "a coverprofile with -url is rejected",
+			args:    []string{"-coverprofile", "cover-harness.out", "-url", "http://127.0.0.1:9999"},
+			wantErr: "-coverprofile requires managed mode",
+		},
+		{
+			name:    "a coverprofile with SERVER_URL is rejected",
+			urlEnv:  "http://staging.example:8080",
+			args:    []string{"-coverprofile", "cover-harness.out"},
+			wantErr: "-coverprofile requires managed mode",
+		},
 	}
 
 	for _, tc := range tests {
@@ -599,4 +637,292 @@ func TestRunScenariosMapsFailureToExitCodeOne(t *testing.T) {
 	assert.Contains(t, report, "=== Test Harness Summary ===")
 	assert.Contains(t, report, "0/8 scenarios passed")
 	assert.NotContains(t, report, "[PASS]", "nothing should pass against a 404 server")
+}
+
+// TestBuildArgs pins the argument vector that compiles the managed server. Without
+// coverage it must stay exactly what it always was, because that is the path every
+// `make harness` run takes; with coverage -cover is added as a build flag and
+// nothing else moves.
+func TestBuildArgs(t *testing.T) {
+	const bin = "/tmp/keyloop-harness-x/server"
+
+	tests := []struct {
+		// name describes the requested instrumentation.
+		name string
+		// cover is the value passed to buildArgs.
+		cover bool
+		// want is the expected argument vector.
+		want []string
+	}{
+		{
+			name: "the default build is uninstrumented",
+			want: []string{"build", "-o", bin, "./cmd/server"},
+		},
+		{
+			name:  "a coverage build adds -cover",
+			cover: true,
+			want:  []string{"build", "-cover", "-o", bin, "./cmd/server"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildArgs(bin, tc.cover)
+
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, "build", got[0], "the vector starts with the go build subcommand")
+			assert.Equal(t, "./cmd/server", got[len(got)-1], "the package stays last")
+			assert.Equal(t, bin, got[slices.Index(got, "-o")+1], "-o keeps naming the binary path")
+			if tc.cover {
+				assert.Less(t, slices.Index(got, "-cover"), slices.Index(got, "-o"),
+					"-cover belongs to the build flags, before the output path")
+			} else {
+				assert.NotContains(t, got, "-cover")
+				assert.NotContains(t, got, "-coverpkg", "the module default already covers every package")
+			}
+		})
+	}
+}
+
+// TestTextfmtArgs pins the converter invocation: `go tool covdata textfmt` reads
+// the $GOCOVERDIR the server left behind and writes the text profile at exactly the
+// path -coverprofile named.
+func TestTextfmtArgs(t *testing.T) {
+	tests := []struct {
+		// name describes the conversion.
+		name string
+		// coverDir is the directory holding the binary coverage data.
+		coverDir string
+		// profilePath is the absolute text profile to write.
+		profilePath string
+		// want is the expected argument vector.
+		want []string
+	}{
+		{
+			name:        "the standard conversion",
+			coverDir:    "/tmp/keyloop-harness-x/covdata",
+			profilePath: "/home/dev/keyloop/cover-harness.out",
+			want: []string{"tool", "covdata", "textfmt",
+				"-i", "/tmp/keyloop-harness-x/covdata",
+				"-o", "/home/dev/keyloop/cover-harness.out"},
+		},
+		{
+			name:        "a profile in the working directory keeps its absolute path",
+			coverDir:    "/tmp/other/covdata",
+			profilePath: "/repo/make_test.out",
+			want: []string{"tool", "covdata", "textfmt",
+				"-i", "/tmp/other/covdata",
+				"-o", "/repo/make_test.out"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, textfmtArgs(tc.coverDir, tc.profilePath))
+		})
+	}
+}
+
+// TestHasCovmeta covers the decision to convert at all: only a covmeta.* file proves
+// the instrumented process flushed anything.
+func TestHasCovmeta(t *testing.T) {
+	tests := []struct {
+		// name describes the directory content.
+		name string
+		// files are the entries created in the directory; a trailing slash makes it a
+		// subdirectory.
+		files []string
+		// missing skips creating the directory itself.
+		missing bool
+		// want reports whether there is data to convert.
+		want bool
+		// wantErr is a substring of the expected error, empty when none is wanted.
+		wantErr string
+	}{
+		{
+			name:  "a metadata file means there is data",
+			files: []string{"covmeta.000000000000000000000000000000000000000000000000000000000000"},
+			want:  true,
+		},
+		{
+			name:  "counters without metadata mean nothing was written",
+			files: []string{"covcounters.000000000000000000000000000000000000000000000000000000000000.1.1700000000000000000"},
+			want:  false,
+		},
+		{name: "an empty directory holds nothing", files: nil, want: false},
+		{
+			name:  "a nested metadata file does not count",
+			files: []string{"nested/"},
+			want:  false,
+		},
+		{
+			name:  "a name that only looks like the prefix does not count",
+			files: []string{"covmeta", "covmetadata.txt", "server.log"},
+			want:  false,
+		},
+		{
+			name:    "an unreadable directory is an error",
+			missing: true,
+			wantErr: "read the coverage directory",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.missing {
+				dir = filepath.Join(dir, coverDirName)
+			}
+			for _, name := range tc.files {
+				path := filepath.Join(dir, name)
+				if strings.HasSuffix(name, "/") {
+					require.NoError(t, os.Mkdir(path, 0o755))
+					continue
+				}
+				require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+			}
+
+			got, err := hasCovmeta(dir)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				assert.False(t, got, "an unreadable directory cannot promise data")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestServerEnv covers the environment a managed server inherits: the harness's own
+// values come first so the appended ones win, the three settings every run needs are
+// always there, and GOCOVERDIR appears only for an instrumented binary.
+func TestServerEnv(t *testing.T) {
+	tests := []struct {
+		// name describes the run.
+		name string
+		// databaseURL is the value handed to serverEnv.
+		databaseURL string
+		// port is the loopback port the server is started on.
+		port int
+		// coverDir is the $GOCOVERDIR for an instrumented server, empty otherwise.
+		coverDir string
+		// wantContains are entries the result must hold.
+		wantContains []string
+		// wantAbsent are keys the result must not name.
+		wantAbsent []string
+	}{
+		{
+			name:        "a plain run sets no GOCOVERDIR",
+			databaseURL: defaultDatabaseURL,
+			port:        18080,
+			wantContains: []string{
+				"DATABASE_URL=" + defaultDatabaseURL,
+				"PORT=18080",
+				"LOG_LEVEL=info",
+			},
+			wantAbsent: []string{"GOCOVERDIR"},
+		},
+		{
+			name:        "a coverage run names the absolute directory",
+			databaseURL: "postgres://from/flag",
+			port:        0,
+			coverDir:    "/tmp/keyloop-harness-x/" + coverDirName,
+			wantContains: []string{
+				"DATABASE_URL=postgres://from/flag",
+				"PORT=0",
+				"LOG_LEVEL=info",
+				"GOCOVERDIR=/tmp/keyloop-harness-x/" + coverDirName,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base := []string{"PATH=/usr/bin/go", "DATABASE_URL=postgres://inherited"}
+			env := serverEnv(base, tc.databaseURL, tc.port, tc.coverDir)
+
+			assert.Equal(t, "PATH=/usr/bin/go", env[0], "the inherited environment stays first")
+			for _, want := range tc.wantContains {
+				assert.Contains(t, env, want)
+			}
+			for _, key := range tc.wantAbsent {
+				for _, entry := range env {
+					assert.False(t, strings.HasPrefix(entry, key+"="), "%s must stay unset", key)
+				}
+			}
+			// The override the comment in serverEnv promises: the harness's value is
+			// the last one for the key, and os/exec keeps the last value.
+			var seen []string
+			for _, entry := range env {
+				if strings.HasPrefix(entry, "DATABASE_URL=") {
+					seen = append(seen, entry)
+				}
+			}
+			assert.Equal(t, "DATABASE_URL="+tc.databaseURL, seen[len(seen)-1])
+		})
+	}
+}
+
+// TestPrepareCoverDir checks the directory an instrumented server writes into: it
+// sits under the temporary directory under the documented name, it is absolute, and
+// it exists afterwards, because the tool emits nothing when $GOCOVERDIR is missing.
+func TestPrepareCoverDir(t *testing.T) {
+	dir := t.TempDir()
+
+	coverDir, err := prepareCoverDir(dir)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, coverDirName), coverDir)
+	assert.True(t, filepath.IsAbs(coverDir), "GOCOVERDIR must be absolute, got %s", coverDir)
+
+	info, err := os.Stat(coverDir)
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
+
+	again, err := prepareCoverDir(dir)
+	require.NoError(t, err, "creating it twice must not fail")
+	assert.Equal(t, coverDir, again)
+}
+
+// TestPrepareCoverDirUnusablePath checks that a directory the harness cannot create
+// fails the run rather than silently dropping coverage.
+func TestPrepareCoverDirUnusablePath(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, coverDirName), []byte("not a directory"), 0o600))
+
+	coverDir, err := prepareCoverDir(dir)
+	assert.Error(t, err)
+	assert.Empty(t, coverDir)
+	assert.Contains(t, err.Error(), "create the coverage directory")
+}
+
+// TestExportCoverageSkipsWithoutCovmeta proves a run whose server never flushed
+// coverage data notes it on stdout and still succeeds: there is nothing to convert,
+// so failing would hide the scenario outcome behind an infrastructure error.
+func TestExportCoverageSkipsWithoutCovmeta(t *testing.T) {
+	coverDir, err := prepareCoverDir(t.TempDir())
+	require.NoError(t, err)
+	profilePath := filepath.Join(t.TempDir(), "cover-harness.out")
+
+	var out strings.Builder
+	require.NoError(t, exportCoverage(context.Background(), coverDir, profilePath, &out))
+
+	assert.Contains(t, out.String(), "skipping")
+	assert.Contains(t, out.String(), profilePath)
+	assert.NotContains(t, out.String(), "\n\n", "the note stays on one line")
+	_, statErr := os.Stat(profilePath)
+	assert.True(t, errors.Is(statErr, os.ErrNotExist), "nothing is written without coverage data")
+}
+
+// TestExportCoverageUnreadableDir checks that a missing $GOCOVERDIR is reported as a
+// failure: the harness created it before starting the server, so its absence means
+// the run is broken, not merely uncovered.
+func TestExportCoverageUnreadableDir(t *testing.T) {
+	var out strings.Builder
+	err := exportCoverage(context.Background(), filepath.Join(t.TempDir(), coverDirName), "/tmp/cover-harness.out", &out)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read the coverage directory")
+	assert.Empty(t, out.String())
 }

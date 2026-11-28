@@ -27,6 +27,9 @@ same scenarios against a server that is already running.
 Do not use ad-hoc `curl` or Python scripts as acceptance evidence; add missing
 assertions to `cmd/harness` or `scheduler/handler_test.go`.
 
+`make cover` is the coverage entry point: it runs `make test` and the harness, and
+merges the two text profiles with `cmd/covermerge` into `cover-combined.out`.
+
 ## HTTP API specification
 
 The API is generated code-first with Huma v2; routes are registered in
@@ -52,9 +55,3 @@ be absent from a checkout; the rules still apply.
 context and concurrency, testing, dependencies, Go style, the change
 checklist, migrations, and request/response types.
 
-## Agent profile
-
-See `prompts/README.md`. Roles come from the global config in
-`~/.config/opencode/prompts/roles/` and `prompts/profiles/helper/` holds this
-repository's profile. Use `principle-engineer` for planning and delegation,
-`senior-engineer` for implementation, and `qa-engineer` for verification.
