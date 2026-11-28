@@ -19,22 +19,21 @@ import (
 	gormio "gorm.io/gorm"
 )
 
-// The tests in this file drive Booking against the real model.GormStore on a
-// live PostgreSQL database, so the eligibility SQL, the tstzrange allocation
-// bounds and the conflict path are pinned end to end instead of against the
-// fakeStore of booking_test.go.
+// These tests run the Booking service against a real PostgreSQL database and
+// the real store, not the in-memory fake used by booking_test.go. They check
+// what actually ends up in the database: the booking row, the two reservations
+// that block the technician and the bay, and what happens when a resource is
+// already taken, on leave, or after closing time.
 //
-// Every test is self-contained and sequential (never t.Parallel): it generates
-// fresh uuids, inserts exactly the rows its scenario needs, calls the service,
-// and registers a t.Cleanup that deletes exactly those rows, scoped by the ids
-// it generated, in FK-safe order. Nothing is truncated or deleted wholesale,
-// so the suite is rerunnable against one long-lived database.
+// Each test creates only the rows it needs, calls the service, and deletes
+// exactly those rows when it finishes, so the tests can run again against the
+// same database. They run one at a time.
 
-// openTestStore connects to the database named by TEST_DATABASE_URL (falling
-// back to DATABASE_URL, then to db/test's default), applies the embedded
-// migrations, and returns the real store under test plus a provider the test
-// uses for its own fixture writes and cleanup. The connection pool closes when
-// the test ends. A missing database fails loudly; these tests never skip.
+// openTestStore opens the test database named by TEST_DATABASE_URL (or
+// DATABASE_URL, or the db/test default). It applies the schema migrations and
+// returns the real booking store, plus a connection the test uses to create
+// and remove its own rows. The connection closes when the test ends. If the
+// database is missing, the test fails instead of skipping.
 func openTestStore(t *testing.T) (*model.GormStore, dbprovider.Provider) {
 	t.Helper()
 
@@ -69,8 +68,8 @@ func bookingStoreZone(t *testing.T) *time.Location {
 	return loc
 }
 
-// insertDealership creates the dealership row the tests book against. Its
-// timezone matches the zone the request times are built in.
+// insertDealership creates the dealership the test books against. Its
+// timezone matches the times the test requests.
 func insertDealership(t *testing.T, db *gormio.DB, id uuid.UUID) {
 	t.Helper()
 	require.NoError(t, db.Create(&model.Dealership{
@@ -80,7 +79,7 @@ func insertDealership(t *testing.T, db *gormio.DB, id uuid.UUID) {
 	}).Error, "insert dealership %s", id)
 }
 
-// insertOperatingHours creates the dealership's opening times: Monday to
+// insertOperatingHours sets the dealership's opening times: Monday to
 // Friday, 08:00-18:00 on the dealership's own wall clock.
 func insertOperatingHours(t *testing.T, db *gormio.DB, dealershipID uuid.UUID) {
 	t.Helper()
@@ -114,8 +113,8 @@ func insertCustomer(t *testing.T, db *gormio.DB, id uuid.UUID) {
 	}).Error, "insert customer %s", id)
 }
 
-// insertVehicle creates a vehicle owned by customerID, so the service's
-// vehicle-customer check passes.
+// insertVehicle creates a vehicle owned by customerID, so the service sees a
+// customer booking their own car.
 func insertVehicle(t *testing.T, db *gormio.DB, id, customerID uuid.UUID) {
 	t.Helper()
 	require.NoError(t, db.Create(&model.Vehicle{
@@ -125,9 +124,9 @@ func insertVehicle(t *testing.T, db *gormio.DB, id, customerID uuid.UUID) {
 	}).Error, "insert vehicle %s", id)
 }
 
-// insertTechnician creates one ACTIVE technician resource qualified for
-// serviceTypeID with an unexpired qualification and a Monday-to-Friday
-// 08:00-17:00 shift, which contains the 10:00-11:00 window the tests book.
+// insertTechnician creates a technician qualified for the service, working
+// Monday to Friday 08:00-17:00. That covers the 10:00-11:00 hour the tests
+// book.
 func insertTechnician(t *testing.T, db *gormio.DB, resourceID, dealershipID, serviceTypeID uuid.UUID) {
 	t.Helper()
 	require.NoError(t, db.Create(&model.Resource{
@@ -140,7 +139,7 @@ func insertTechnician(t *testing.T, db *gormio.DB, resourceID, dealershipID, ser
 		ResourceID: resourceID,
 		Name:       "Booking Store Technician",
 	}).Error, "insert technician %s", resourceID)
-	// ValidUntil stays nil: a qualification without expiry.
+	// ValidUntil stays nil, so the qualification never expires.
 	require.NoError(t, db.Create(&model.TechnicianQualification{
 		TechnicianID:  resourceID,
 		ServiceTypeID: serviceTypeID,
@@ -156,9 +155,8 @@ func insertTechnician(t *testing.T, db *gormio.DB, resourceID, dealershipID, ser
 	}
 }
 
-// insertServiceBay creates one ACTIVE service bay resource compatible with
-// serviceTypeID and scheduled Monday to Friday 08:00-18:00, which contains the
-// 10:00-11:00 window the tests book.
+// insertServiceBay creates a bay that supports the service, open Monday to
+// Friday 08:00-18:00. That covers the 10:00-11:00 hour the tests book.
 func insertServiceBay(t *testing.T, db *gormio.DB, resourceID, dealershipID, serviceTypeID uuid.UUID) {
 	t.Helper()
 	require.NoError(t, db.Create(&model.Resource{
@@ -187,11 +185,11 @@ func insertServiceBay(t *testing.T, db *gormio.DB, resourceID, dealershipID, ser
 	}
 }
 
-// insertCompetingBooking plants a CONFIRMED appointment apptID holding one
-// ACTIVE allocation per given resource over the half-open window [start, end).
-// The time_range literal is written exactly the way GormStore.CreateAppointment
-// writes it, so the competing rows are indistinguishable from a real booking:
-// this models "another booking got there first" as plain data.
+// insertCompetingBooking creates a booking that is already confirmed, holding
+// the given resources for the same hour. It stands in for a customer who
+// booked earlier. Each reservation is an active row (`status = 'ACTIVE'` in
+// `resource_allocations`) over [start, end), written exactly the way a real
+// booking writes it.
 func insertCompetingBooking(t *testing.T, db *gormio.DB, apptID, dealershipID, customerID, vehicleID, serviceTypeID uuid.UUID, start, end time.Time, resourceIDs ...uuid.UUID) {
 	t.Helper()
 	require.NoError(t, db.Create(&model.Appointment{
@@ -219,9 +217,8 @@ func insertCompetingBooking(t *testing.T, db *gormio.DB, apptID, dealershipID, c
 	}
 }
 
-// deleteWhere removes exactly the rows a test inserted, scoped by the ids that
-// test generated. Cleanup reports failures through t.Errorf and keeps going, so
-// one bad statement cannot strand the rows of the remaining deletes.
+// deleteWhere removes the rows one test created, scoped by the ids that test
+// generated. A failing delete is reported and the remaining deletes still run.
 func deleteWhere(t *testing.T, db *gormio.DB, rowModel any, query string, args ...any) {
 	t.Helper()
 	if err := db.Where(query, args...).Delete(rowModel).Error; err != nil {
@@ -229,16 +226,17 @@ func deleteWhere(t *testing.T, db *gormio.DB, rowModel any, query string, args .
 	}
 }
 
-// TestBookingCreateAppointmentPersistsAllocations books the happy path through
-// the real store: the dealership holds a CONFIRMED appointment row, the
-// response mirrors it, and both allocations are ACTIVE with a time_range equal
-// to the half-open [start, end) range of the appointment window.
+// TestBookingCreateAppointmentPersistsAllocations covers the normal case: the
+// dealership has one qualified technician and one compatible bay, both free.
+// The booking succeeds, the dealership ends up with a confirmed appointment,
+// and two active reservations block that technician and that bay for the
+// booked hour.
 func TestBookingCreateAppointmentPersistsAllocations(t *testing.T) {
 	store, provider := openTestStore(t)
 	ctx := context.Background()
 
 	loc := bookingStoreZone(t)
-	start := time.Date(2027, 1, 4, 10, 0, 0, 0, loc) // Monday 10:00, inside every fixture shift.
+	start := time.Date(2027, 1, 4, 10, 0, 0, 0, loc) // Monday 10:00, inside every shift the helpers create.
 	end := start.Add(60 * time.Minute)
 
 	dealershipID := uuid.New()
@@ -287,8 +285,8 @@ func TestBookingCreateAppointmentPersistsAllocations(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 
-	// The response mirrors the request, the 60-minute service type and the
-	// single eligible pair.
+	// The response mirrors the request, the 60-minute service and the one
+	// technician-and-bay pair that can do the job.
 	assert.Equal(t, "CONFIRMED", resp.Status)
 	assert.Equal(t, customerID, resp.CustomerID)
 	assert.Equal(t, vehicleID, resp.VehicleID)
@@ -300,8 +298,8 @@ func TestBookingCreateAppointmentPersistsAllocations(t *testing.T) {
 	assert.Equal(t, techIDs[0], resp.Resources.TechnicianID)
 	assert.Equal(t, bayIDs[0], resp.Resources.ServiceBayID)
 
-	// The appointment row exists with CONFIRMED status, and it owns exactly
-	// two ACTIVE allocations, one per resource kind.
+	// The booking is saved as confirmed, and it holds exactly two active
+	// reservations: one on the technician and one on the bay.
 	appt, allocations, err := store.GetAppointment(ctx, resp.ID)
 	require.NoError(t, err)
 	require.NotNil(t, appt)
@@ -316,8 +314,8 @@ func TestBookingCreateAppointmentPersistsAllocations(t *testing.T) {
 	assert.Equal(t, techIDs[0], byType["TECHNICIAN"])
 	assert.Equal(t, bayIDs[0], byType["SERVICE_BAY"])
 
-	// Both stored ranges equal the appointment's half-open [start, end)
-	// tstzrange, compared as PostgreSQL renders it.
+	// Both stored reservations cover exactly the booked hour: from 10:00 up
+	// to, but not including, 11:00.
 	var covering int64
 	require.NoError(t, provider.GetDB(ctx).Raw(
 		`SELECT count(*) FROM resource_allocations
@@ -325,12 +323,12 @@ func TestBookingCreateAppointmentPersistsAllocations(t *testing.T) {
 		   AND time_range = tstzrange(?, ?, '[)')`,
 		resp.ID, start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano),
 	).Scan(&covering).Error)
-	assert.Equal(t, int64(2), covering, "both allocations cover the requested window")
+	assert.Equal(t, int64(2), covering, "both reservations must cover the booked hour")
 }
 
-// TestBookingCreateAppointmentNoEligibleTechnician books a slot whose
-// dealership has a compatible bay but no technician rows at all: the service
-// reports model.ErrNoEligibleTechnician and persists nothing.
+// TestBookingCreateAppointmentNoEligibleTechnician books an hour at a
+// dealership that has a bay supporting the service but no technician at all.
+// The booking fails with model.ErrNoEligibleTechnician, and nothing is saved.
 func TestBookingCreateAppointmentNoEligibleTechnician(t *testing.T) {
 	store, provider := openTestStore(t)
 	ctx := context.Background()
@@ -350,7 +348,7 @@ func TestBookingCreateAppointmentNoEligibleTechnician(t *testing.T) {
 	insertServiceType(t, db, serviceTypeID)
 	insertCustomer(t, db, customerID)
 	insertVehicle(t, db, vehicleID, customerID)
-	// No technician rows: the bay alone cannot satisfy the booking.
+	// No technician exists: the bay alone cannot take the booking.
 	insertServiceBay(t, db, bayIDs[0], dealershipID, serviceTypeID)
 
 	t.Cleanup(func() {
@@ -387,12 +385,12 @@ func TestBookingCreateAppointmentNoEligibleTechnician(t *testing.T) {
 	var after int64
 	require.NoError(t, provider.GetDB(ctx).Model(&model.Appointment{}).
 		Where("dealership_id = ?", dealershipID).Count(&after).Error)
-	assert.Equal(t, before, after, "a rejected booking must not change the appointment count")
+	assert.Equal(t, before, after, "a rejected booking must not add an appointment")
 }
 
-// TestBookingCreateAppointmentNoEligibleBay books a slot whose dealership has
-// a qualified technician but no service bay rows: the service reports
-// model.ErrNoEligibleBay and persists no appointment.
+// TestBookingCreateAppointmentNoEligibleBay books an hour at a dealership
+// that has a qualified technician but no service bay. The booking fails with
+// model.ErrNoEligibleBay, and nothing is saved.
 func TestBookingCreateAppointmentNoEligibleBay(t *testing.T) {
 	store, provider := openTestStore(t)
 	ctx := context.Background()
@@ -413,7 +411,7 @@ func TestBookingCreateAppointmentNoEligibleBay(t *testing.T) {
 	insertCustomer(t, db, customerID)
 	insertVehicle(t, db, vehicleID, customerID)
 	insertTechnician(t, db, techIDs[0], dealershipID, serviceTypeID)
-	// No bay rows.
+	// No bay exists.
 
 	t.Cleanup(func() {
 		db := provider.GetDB(context.Background())
@@ -445,21 +443,19 @@ func TestBookingCreateAppointmentNoEligibleBay(t *testing.T) {
 	var persisted int64
 	require.NoError(t, provider.GetDB(ctx).Model(&model.Appointment{}).
 		Where("dealership_id = ?", dealershipID).Count(&persisted).Error)
-	assert.Zero(t, persisted, "a rejected booking must not persist an appointment")
+	assert.Zero(t, persisted, "a rejected booking must not be saved")
 }
 
-// TestBookingCreateAppointmentOutsideOperatingHoursStore books 19:00 Monday
-// local time although the dealership closes at 18:00: against the real store
-// the service reports model.ErrOutsideOperatingHours and persists no
-// appointment. (The fake-store sibling keeps the unsuffixed name in
-// booking_test.go, which this file must not modify.)
-func TestBookingCreateAppointmentOutsideOperatingHoursStore(t *testing.T) {
+// TestBookingCreateAppointmentAfterClosingTime tries to book 19:00 on a Monday
+// although the dealership closes at 18:00. The booking fails with
+// model.ErrOutsideOperatingHours and nothing is saved, even though the same
+// technician and bay would happily serve a 10:00 slot.
+func TestBookingCreateAppointmentAfterClosingTime(t *testing.T) {
 	store, provider := openTestStore(t)
 	ctx := context.Background()
 
 	loc := bookingStoreZone(t)
-	// 19:00 Berlin is after the 18:00 closing time, even though the same
-	// resources would serve the 10:00 window.
+	// 19:00 in Berlin is after the 18:00 closing time.
 	start := time.Date(2027, 1, 4, 19, 0, 0, 0, loc)
 
 	dealershipID := uuid.New()
@@ -512,13 +508,13 @@ func TestBookingCreateAppointmentOutsideOperatingHoursStore(t *testing.T) {
 	var persisted int64
 	require.NoError(t, provider.GetDB(ctx).Model(&model.Appointment{}).
 		Where("dealership_id = ?", dealershipID).Count(&persisted).Error)
-	assert.Zero(t, persisted, "a booking outside operating hours must not persist an appointment")
+	assert.Zero(t, persisted, "a booking after closing time must not be saved")
 }
 
-// TestBookingCreateAppointmentResourceUnavailable books the normal window
-// while a resource_unavailability row covers it for the only technician: the
-// leave drops the technician from the eligibility read, so the service reports
-// model.ErrNoEligibleTechnician even though the bay is free.
+// TestBookingCreateAppointmentResourceUnavailable books the normal 10:00 hour
+// while the only technician is on leave across it. The service answers "no
+// technician available" (model.ErrNoEligibleTechnician) even though the bay is
+// free, and nothing is saved.
 func TestBookingCreateAppointmentResourceUnavailable(t *testing.T) {
 	store, provider := openTestStore(t)
 	ctx := context.Background()
@@ -544,7 +540,7 @@ func TestBookingCreateAppointmentResourceUnavailable(t *testing.T) {
 	insertTechnician(t, db, techIDs[0], dealershipID, serviceTypeID)
 	insertServiceBay(t, db, bayIDs[0], dealershipID, serviceTypeID)
 
-	// The technician is on leave across the whole window, with slack on both
+	// The technician is on leave across the whole hour, with slack on both
 	// sides so the overlap is unambiguous.
 	unavailabilityID := uuid.New()
 	reason := "annual leave"
@@ -592,19 +588,17 @@ func TestBookingCreateAppointmentResourceUnavailable(t *testing.T) {
 	assert.Zero(t, persisted)
 }
 
-// TestBookingCreateAppointmentConflictingAllocation models "another booking
-// got there first" as data: a competing CONFIRMED appointment already holds
-// ACTIVE allocations over the same window for both the technician and the bay.
-// The eligibility reads then return two empty candidate lists, the service
-// reports model.ErrConflict, and the dealership holds no appointment besides
-// the competitor's: the attempted booking left no row behind.
+// TestBookingCreateAppointmentResourcesAlreadyBooked books an hour that an
+// earlier customer already holds: a confirmed booking has this exact technician
+// and this exact bay reserved for it (`status = 'ACTIVE'` in
+// `resource_allocations`). The service answers model.ErrConflict, and the
+// dealership ends up with no booking other than the earlier one.
 //
-// A competing allocation on only one of the two resources would not reach
-// ErrConflict: the same status = 'ACTIVE' overlap predicate that guards the
-// exclusion constraint also drops the blocked resource out of the candidate
-// list, so the service answers ErrNoEligibleBay or ErrNoEligibleTechnician
-// before any write is attempted.
-func TestBookingCreateAppointmentConflictingAllocation(t *testing.T) {
+// If only one of the two resources were taken, the service would answer
+// "no technician available" or "no bay available" before trying to save
+// anything, and the booking would never reach the database. This test takes
+// both, which is the only way a pre-booked slot produces a conflict error.
+func TestBookingCreateAppointmentResourcesAlreadyBooked(t *testing.T) {
 	store, provider := openTestStore(t)
 	ctx := context.Background()
 
@@ -629,7 +623,7 @@ func TestBookingCreateAppointmentConflictingAllocation(t *testing.T) {
 	insertTechnician(t, db, techIDs[0], dealershipID, serviceTypeID)
 	insertServiceBay(t, db, bayIDs[0], dealershipID, serviceTypeID)
 
-	// The competitor booked this exact technician and bay for this exact window.
+	// An earlier customer booked this exact technician and bay for this hour.
 	competitorID := uuid.New()
 	insertCompetingBooking(t, db, competitorID, dealershipID, customerID, vehicleID, serviceTypeID, start, end, resourceIDs...)
 
@@ -663,13 +657,12 @@ func TestBookingCreateAppointmentConflictingAllocation(t *testing.T) {
 	assert.Nil(t, resp)
 	assert.ErrorIs(t, err, model.ErrConflict)
 
-	// The attempted appointment is not persisted: the dealership still holds
-	// exactly the competitor's appointment, and the competitor keeps both of
-	// its ACTIVE allocations.
+	// The failed booking saved nothing: the dealership still holds only the
+	// earlier booking, and that booking keeps both of its reservations.
 	var appointments int64
 	require.NoError(t, provider.GetDB(ctx).Model(&model.Appointment{}).
 		Where("dealership_id = ?", dealershipID).Count(&appointments).Error)
-	assert.Equal(t, int64(1), appointments, "a conflicted booking must not persist an appointment")
+	assert.Equal(t, int64(1), appointments, "a booking that lost to an earlier one must not be saved")
 
 	var competitorAllocations int64
 	require.NoError(t, provider.GetDB(ctx).Model(&model.ResourceAllocation{}).
@@ -677,12 +670,11 @@ func TestBookingCreateAppointmentConflictingAllocation(t *testing.T) {
 	assert.Equal(t, int64(2), competitorAllocations, "the winning booking must be untouched")
 }
 
-// TestBookingCreateAppointmentFallsBackToSecondTechnician gives the dealership
-// two technicians and lets a competitor hold only the first one over the
-// window. The eligibility read still offers the free technician, so the
-// booking succeeds on (second technician, bay) and creates exactly one new
-// appointment.
-func TestBookingCreateAppointmentFallsBackToSecondTechnician(t *testing.T) {
+// TestBookingCreateAppointmentUsesTheFreeTechnician gives the dealership two
+// technicians and lets an earlier booking take only the first one for the
+// hour. The customer is booked with the second technician and the bay, and
+// exactly one new appointment is saved.
+func TestBookingCreateAppointmentUsesTheFreeTechnician(t *testing.T) {
 	store, provider := openTestStore(t)
 	ctx := context.Background()
 
@@ -710,8 +702,8 @@ func TestBookingCreateAppointmentFallsBackToSecondTechnician(t *testing.T) {
 	insertTechnician(t, db, freeTechID, dealershipID, serviceTypeID)
 	insertServiceBay(t, db, bayIDs[0], dealershipID, serviceTypeID)
 
-	// The competitor took only the first technician; the second one and the
-	// bay stay free.
+	// The earlier booking took only the first technician. The second one and
+	// the bay stay free.
 	competitorID := uuid.New()
 	insertCompetingBooking(t, db, competitorID, dealershipID, customerID, vehicleID, serviceTypeID, start, end, blockedTechID)
 
@@ -747,8 +739,8 @@ func TestBookingCreateAppointmentFallsBackToSecondTechnician(t *testing.T) {
 	assert.Equal(t, freeTechID, resp.Resources.TechnicianID, "the free technician must win the booking")
 	assert.Equal(t, bayIDs[0], resp.Resources.ServiceBayID)
 
-	// Exactly one appointment was added: the dealership holds the competitor
-	// plus resp.ID and nothing else.
+	// Exactly one appointment was added: the dealership now holds the earlier
+	// booking plus this one, and nothing else.
 	var booked int64
 	require.NoError(t, provider.GetDB(ctx).Model(&model.Appointment{}).
 		Where("dealership_id = ? AND id <> ?", dealershipID, competitorID).Count(&booked).Error)
@@ -767,11 +759,10 @@ func TestBookingCreateAppointmentFallsBackToSecondTechnician(t *testing.T) {
 	assert.Equal(t, bayIDs[0], byType["SERVICE_BAY"])
 }
 
-// TestBookingCancelAppointmentReleasesResources books the window, cancels the
-// appointment twice (the repeat cancel must stay nil, matching the store's
-// idempotent contract) and then books the same slot again: the cancellation
-// released both resources, so the re-book succeeds and its allocations are
-// ACTIVE.
+// TestBookingCancelAppointmentReleasesResources books the 10:00 hour, cancels
+// it, and cancels the same appointment again: the second cancel is not an
+// error and changes nothing. The cancellation frees the technician and the
+// bay, so booking the same hour a second time succeeds.
 func TestBookingCancelAppointmentReleasesResources(t *testing.T) {
 	store, provider := openTestStore(t)
 	ctx := context.Background()
@@ -828,18 +819,21 @@ func TestBookingCancelAppointmentReleasesResources(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, first)
 
-	// Both cancels succeed: the first cancels, the second is idempotent.
+	// Both cancels succeed. The first cancels the appointment. The second
+	// changes nothing.
 	require.NoError(t, svc.CancelAppointment(ctx, first.ID))
 	require.NoError(t, svc.CancelAppointment(ctx, first.ID))
 
-	// The same slot is free again, so the re-book must succeed against the
-	// exclusion constraint that ignores the cancelled allocations.
+	// The same hour is free again, so the re-book must succeed. Only active
+	// reservations (`status = 'ACTIVE'` in `resource_allocations`) block an
+	// hour, and the cancelled ones no longer count.
 	second, err := svc.CreateAppointment(ctx, req)
 	require.NoError(t, err)
 	require.NotNil(t, second)
 	assert.NotEqual(t, first.ID, second.ID)
 
-	// The re-booked appointment holds two ACTIVE allocations on the same pair.
+	// The re-booked appointment again holds the technician and the bay with
+	// two active reservations.
 	_, allocations, err := store.GetAppointment(ctx, second.ID)
 	require.NoError(t, err)
 	require.Len(t, allocations, 2)
