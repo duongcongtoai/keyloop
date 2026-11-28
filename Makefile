@@ -8,28 +8,21 @@ DATABASE_URL ?= postgres://postgres:postgres@localhost:$(DB_PORT)/keyloop?sslmod
 COMPOSE ?= docker compose
 DB_SERVICE ?= db
 STEPS ?= 1
+HARNESS_PORT ?= 18080
 
-.PHONY: all build check test test-db fmt tidy clean \
+.PHONY: all build lint test test-db clean \
 	db db-up db-down db-reset migrate-up migrate-down migrate-status migrate-version migrate-new help \
-	server harness
+	server harness openapi openapi-check
 
-all: check build test
+all: lint build test
 
 build:
 	go build ./...
 
-check:
-	@files="$$(gofmt -l .)"; \
-	if [ -n "$$files" ]; then \
-		echo "gofmt required for:"; echo "$$files"; exit 1; \
-	fi
-	go vet ./...
-
-fmt:
+lint:
 	gofmt -w .
-
-tidy:
 	go mod tidy
+	go vet ./...
 
 # Standard test entry point: RUN=<TestName> make test
 RUN ?= .
@@ -85,16 +78,25 @@ clean:
 server:   ## run the REST API
 	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/server
 
-harness:  ## run the client test harness against a running server
-	@go run ./cmd/harness
+harness: db-up  ## start the server, run the client harness, and stop the server
+	@PORT="$(HARNESS_PORT)" DATABASE_URL="$(DATABASE_URL)" ./scripts/harness.sh
+
+openapi:  ## regenerate the OpenAPI document
+	@go run ./cmd/openapi -out openapi/openapi.json
+
+openapi-check:  ## verify openapi/openapi.json is current
+	@tmp=$$(mktemp); \
+	go run ./cmd/openapi -out "$$tmp"; \
+	diff -u openapi/openapi.json "$$tmp"; \
+	rm -f "$$tmp"
 
 help:
 	@echo "make build            compile every package"
 	@echo "make server           run the REST API"
-	@echo "make harness          run the client test harness against a running server"
-	@echo "make check            gofmt + go vet"
-	@echo "make fmt              format the repository"
-	@echo "make tidy             go mod tidy"
+	@echo "make harness          start the server, run the client harness, and stop the server"
+	@echo "make openapi          regenerate openapi/openapi.json from the routes"
+	@echo "make openapi-check    verify openapi/openapi.json is current"
+	@echo "make lint             format, tidy modules, and vet"
 	@echo "make test             run tests (RUN=<TestName> for one test)"
 	@echo "make db               alias for db-up"
 	@echo "make db-up            start Postgres and apply migrations"
