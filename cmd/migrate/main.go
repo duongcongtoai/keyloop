@@ -11,7 +11,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
-	"github.com/duongcongtoai/helper/db/migrate"
+	"github.com/duongcongtoai/keyloop/db/migrate"
 )
 
 // main runs the requested Goose command against the database named by -dsn, or by

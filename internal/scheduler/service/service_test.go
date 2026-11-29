@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/duongcongtoai/helper/internal/scheduler/model"
+	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

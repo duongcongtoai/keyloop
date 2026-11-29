@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/duongcongtoai/helper/internal/scheduler/model"
+	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 	"github.com/google/uuid"
 )
 

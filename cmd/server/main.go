@@ -11,13 +11,13 @@ import (
 	"syscall"
 	"time"
 
-	dbcmd "github.com/duongcongtoai/helper/db/cmd"
-	dbprovider "github.com/duongcongtoai/helper/db/gorm"
-	"github.com/duongcongtoai/helper/db/migrate"
-	"github.com/duongcongtoai/helper/internal/scheduler"
-	"github.com/duongcongtoai/helper/internal/scheduler/model"
-	"github.com/duongcongtoai/helper/internal/scheduler/service"
-	"github.com/duongcongtoai/helper/log"
+	dbcmd "github.com/duongcongtoai/keyloop/db/cmd"
+	dbprovider "github.com/duongcongtoai/keyloop/db/gorm"
+	"github.com/duongcongtoai/keyloop/db/migrate"
+	"github.com/duongcongtoai/keyloop/internal/scheduler"
+	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
+	"github.com/duongcongtoai/keyloop/internal/scheduler/service"
+	"github.com/duongcongtoai/keyloop/log"
 	gormio "gorm.io/gorm"
 )
 

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/duongcongtoai/helper/internal/scheduler/model"
-	"github.com/duongcongtoai/helper/metrics"
+	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
+	"github.com/duongcongtoai/keyloop/metrics"
 )
 
 // The reason label values of keyloop_scheduler_appointments_total form a closed

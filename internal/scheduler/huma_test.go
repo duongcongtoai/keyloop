@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/duongcongtoai/helper/internal/scheduler/model"
+	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 )
 
 // TestMapError is the unit form of the error contract the HTTP-level tests used

@@ -13,10 +13,10 @@ import (
 	"fmt"
 	"os"
 
-	dbprovider "github.com/duongcongtoai/helper/db/gorm"
-	"github.com/duongcongtoai/helper/db/migrate"
-	"github.com/duongcongtoai/helper/internal/seed"
-	"github.com/duongcongtoai/helper/log"
+	dbprovider "github.com/duongcongtoai/keyloop/db/gorm"
+	"github.com/duongcongtoai/keyloop/db/migrate"
+	"github.com/duongcongtoai/keyloop/internal/seed"
+	"github.com/duongcongtoai/keyloop/log"
 	"gorm.io/driver/postgres"
 	gormio "gorm.io/gorm"
 )

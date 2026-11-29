@@ -47,7 +47,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/duongcongtoai/helper/internal/harness"
+	"github.com/duongcongtoai/keyloop/internal/harness"
 )
 
 // Exit codes returned to the operating system.

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	dbprovider "github.com/duongcongtoai/helper/db/gorm"
+	dbprovider "github.com/duongcongtoai/keyloop/db/gorm"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"

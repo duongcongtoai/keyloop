@@ -1,4 +1,4 @@
-module github.com/duongcongtoai/helper
+module github.com/duongcongtoai/keyloop
 
 go 1.27.1
 

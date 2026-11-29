@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/duongcongtoai/helper/internal/scheduler/model"
-	"github.com/duongcongtoai/helper/metrics"
+	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
+	"github.com/duongcongtoai/keyloop/metrics"
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"

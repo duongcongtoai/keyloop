@@ -1,7 +1,8 @@
 # helper Repository Profile — Go Library
 
-This repository is a standalone Go helper module. Follow the patterns below and
-the detail in `docs/patterns.md`.
+This repository is the keyloop service, whose `db`, `log`, and `metrics` packages
+are reusable libraries. Follow the patterns below and the detail in
+`docs/patterns.md`.
 
 ## Package boundaries
 

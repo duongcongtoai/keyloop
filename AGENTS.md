@@ -1,6 +1,6 @@
 # helper repository guide
 
-Standalone Go helper module: `github.com/duongcongtoai/helper`.
+The keyloop repository: Go module `github.com/duongcongtoai/keyloop`.
 
 Read `docs/patterns.md` before changing an existing package. It is the source
 for layout, conventions, and invariants; this file only routes to it.

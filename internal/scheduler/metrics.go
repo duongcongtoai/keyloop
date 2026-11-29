@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/duongcongtoai/helper/metrics"
+	"github.com/duongcongtoai/keyloop/metrics"
 )
 
 // unknownOperation is the single fixed operation label value used when Huma has

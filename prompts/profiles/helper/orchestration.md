@@ -1,6 +1,7 @@
 # helper Repository Profile — Orchestration
 
-This repository is a standalone personal Go helper module. It contains only the
+This repository is the keyloop service, whose `log`, `metrics`, and `db` packages
+are reusable libraries. It contains only the
 `log`, `metrics`, and `db` packages, plus domain packages that live under
 `internal/` and are therefore not importable outside the module, and must not
 import company-internal APIs.

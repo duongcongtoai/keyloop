@@ -8,8 +8,8 @@ import (
 	"context"
 	"fmt"
 
-	dbprovider "github.com/duongcongtoai/helper/db/gorm"
-	"github.com/duongcongtoai/helper/internal/scheduler/model"
+	dbprovider "github.com/duongcongtoai/keyloop/db/gorm"
+	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 	"github.com/google/uuid"
 )
 

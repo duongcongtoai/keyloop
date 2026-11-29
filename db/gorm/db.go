@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	backoff "github.com/cenkalti/backoff/v5"
-	"github.com/duongcongtoai/helper/db/cmd"
-	"github.com/duongcongtoai/helper/db/metrics"
+	"github.com/duongcongtoai/keyloop/db/cmd"
+	"github.com/duongcongtoai/keyloop/db/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 	"gorm.io/driver/postgres"
 	gormio "gorm.io/gorm"
