@@ -42,7 +42,6 @@ var domainSentinels = []error{
 	ErrOutsideOperatingHours,
 	ErrNoEligibleTechnician,
 	ErrNoEligibleBay,
-	ErrOperatingHoursViolation,
 }
 
 // IsDomainError reports whether err is one of the classified outcomes in this

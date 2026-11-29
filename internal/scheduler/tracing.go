@@ -13,7 +13,7 @@ import (
 // already records, so the two layers write one attribute and not two spellings
 // of it. operationAttr carries the Huma OperationID, the same value the
 // keyloop_http_* metrics use as their operation label, so traces and metrics
-// join on it (system-design.md §10.4).
+// join on it (system-design.md §10.2).
 const (
 	// routeAttr names the matched route template, for example /appointments/{id}.
 	routeAttr = "http.route"
