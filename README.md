@@ -112,7 +112,8 @@ The development database listens on `localhost:55432` and uses database
 `keyloop`. `DATABASE_URL` is the only connection-string variable the repository
 reads: the Makefile defaults it, docker-compose sets it for the containers, and
 `cmd/server`, `cmd/seed`, and `cmd/migrate` fail when it is unset instead of
-guessing. Override with `DB_PORT` or `DATABASE_URL`.
+guessing. The Postgres host port is fixed in `docker-compose.yml`, so pointing at
+another database means overriding `DATABASE_URL`, and nothing else.
 
 ## AI Collaboration Narrative
 

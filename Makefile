@@ -3,15 +3,16 @@ SHELL := bash
 PROJECT := keyloop
 ROOTDIR := $(shell pwd)
 
-DB_PORT ?= 55432
-DATABASE_URL ?= postgres://postgres:postgres@localhost:$(DB_PORT)/keyloop?sslmode=disable
+# DATABASE_URL is the only database knob: this line holds the one development
+# default, nothing in Go falls back to a DSN, and the Postgres host port is fixed
+# in docker-compose.yml, so a different target means overriding this value.
+DATABASE_URL ?= postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable
 COMPOSE ?= docker compose
 DB_SERVICE ?= db
 STACK_SERVICE ?= server
 METRICS_SERVICE ?= prometheus
 PROMETHEUS_PORT ?= 9090
 API_PORT ?= 8081
-export DB_PORT
 export PROMETHEUS_PORT
 export API_PORT
 STEPS ?= 1
@@ -49,7 +50,7 @@ test:
 
 # Start Postgres, wait for its healthcheck, then apply every pending migration.
 db-up:
-	DB_PORT=$(DB_PORT) $(COMPOSE) up -d --wait $(DB_SERVICE)
+	$(COMPOSE) up -d --wait $(DB_SERVICE)
 	@$(MAKE) migrate-up DATABASE_URL="$(DATABASE_URL)"
 	@echo "database ready at $(DATABASE_URL)"
 
