@@ -9,10 +9,14 @@ COMPOSE ?= docker compose
 DB_SERVICE ?= db
 STACK_SERVICE ?= server
 METRICS_SERVICE ?= prometheus
+JAEGER_SERVICE ?= jaeger
 PROMETHEUS_PORT ?= 9090
 API_PORT ?= 8081
+JAEGER_PORT ?= 16686
+OTLP_PORT ?= 4318
 export PROMETHEUS_PORT
 export API_PORT
+export JAEGER_PORT OTLP_PORT
 STEPS ?= 1
 
 # Coverage profiles: $(COVER_BASIC_TEST) / cover-basic.out comes from `make test`,
@@ -99,10 +103,10 @@ help:
 	@echo "make lint             format, tidy modules, and vet"
 	@echo "make test             run tests (RUN=<TestName> for one test)"
 	@echo "make db-up            start Postgres and apply migrations"
-	@echo "make db-down          stop Postgres, the API server, and Prometheus"
+	@echo "make db-down          stop Postgres, the API server, Prometheus, and Jaeger"
 	@echo "make db-reset         drop the Postgres and Prometheus volumes and rebuild the database"
-	@echo "make up               build the image and start db, server, and prometheus"
-	@echo "make down             stop the server and prometheus containers"
+	@echo "make up               build the image and start db, server, prometheus, and jaeger"
+	@echo "make down             stop the server, prometheus, and jaeger containers"
 	@echo "make migrate-up       apply pending migrations"
 	@echo "make migrate-new      create an empty Goose migration (name=<snake_case_name>)"
 	@echo "make seed             apply migrations and seed the development data"
@@ -111,9 +115,9 @@ help:
 	@echo "make help             list the available targets"
 	@echo "make openapi          generate openapi doc"
 
-up:   ## build the server image and start db, server, and prometheus
+up:   ## build the server image and start db, server, prometheus, and jaeger
 	@$(MAKE) db-up
-	$(COMPOSE) up -d --build --wait $(STACK_SERVICE) $(METRICS_SERVICE)
+	$(COMPOSE) up -d --build --wait $(STACK_SERVICE) $(METRICS_SERVICE) $(JAEGER_SERVICE)
 	@health=; last_error=; \
 	for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do \
 		targets=$$(curl -fsS "http://localhost:$(PROMETHEUS_PORT)/api/v1/targets" 2>/dev/null); \
@@ -130,5 +134,5 @@ up:   ## build the server image and start db, server, and prometheus
 		exit 1; \
 	fi
 
-down: ## stop the server and prometheus containers, keep Postgres running
-	$(COMPOSE) down $(STACK_SERVICE) $(METRICS_SERVICE)
+down: ## stop the server, prometheus, and jaeger containers, keep Postgres running
+	$(COMPOSE) down $(STACK_SERVICE) $(METRICS_SERVICE) $(JAEGER_SERVICE)

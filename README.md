@@ -55,13 +55,14 @@ DATABASE_URL=<dsn> make test      # against another database
 ## Try the API by hand
 
 ```bash
-make up    # build the image, start db, server, and prometheus
+make up    # build the image, start db, server, prometheus, and jaeger
 ```
 
 Open **http://localhost:8081/docs** for the Huma docs UI; `/openapi.json`,
-`/health`, and `/metrics` are served alongside, and the Prometheus UI is at
-http://localhost:9090. Seed with `docker compose run --rm seed`; `make down`
-stops server and Prometheus and keeps Postgres. After changing a route or DTO,
+`/health`, and `/metrics` are served alongside, the Prometheus UI is at
+http://localhost:9090, and the Jaeger trace UI is at http://localhost:16686.
+Seed with `docker compose run --rm seed`; `make down` stops server, Prometheus,
+and Jaeger and keeps Postgres. After changing a route or DTO,
 `make openapi` regenerates the committed `openapi/openapi.json`.
 
 ## Migrations
@@ -82,7 +83,7 @@ DROP TABLE ...
 
 ```bash
 make db-up            # start Postgres and apply every pending migration
-make db-down          # stop Postgres, the API server, and Prometheus
+make db-down          # stop Postgres, the API server, Prometheus, and Jaeger
 make db-reset         # drop the volumes and rebuild the database
 make migrate-up       # apply pending migrations
 make migrate-new name=create_appointments  # next numbered migration file

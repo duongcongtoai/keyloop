@@ -24,11 +24,25 @@ services:
       DATABASE_URL: postgres://postgres:postgres@db:5432/keyloop?sslmode=disable
       PORT: "8080"
       LOG_LEVEL: info
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: keyloop
+      OTEL_TRACES_SAMPLER_ARG: "1.0"
     ports:
       - "${API_PORT:-8081}:8080"
     depends_on:
       db:
         condition: service_healthy
+      # service_started, not service_healthy: the server's own healthcheck gates
+      # prometheus, so waiting on Jaeger's here would invert the startup order.
+      # The entry only has to exist before the first span batch, and the OTLP
+      # client treats a connection refused during Jaeger's boot as non-retryable,
+      # which drops that batch for good.
+      jaeger:
+        condition: service_started
+    # Worst case shutdown is 10s for server.Shutdown plus 5s for the trace flush
+    # (cmd/server/main.go). Docker's default of 10s would SIGKILL the process
+    # before the flush starts.
+    stop_grace_period: 16s
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/health"]
       interval: 2s
@@ -63,6 +77,25 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  # Tracing backend for local development: Jaeger all-in-one accepts OTLP/HTTP on
+  # 4318 and serves its own UI on 16686, so no separate collector is needed. The
+  # in-memory store is intentional; spans are lost when the container stops.
+  jaeger:
+    image: jaegertracing/all-in-one:1.76.0
+    container_name: keyloop-jaeger
+    ports:
+      # Bound to loopback: neither the OTLP receiver nor the Jaeger UI
+      # authenticates, and this is the only inbound surface tracing adds. 4318 is
+      # also a port other collectors on a developer machine often occupy. The
+      # server container reaches Jaeger in-network at jaeger:4318, not here.
+      - "127.0.0.1:${OTLP_PORT:-4318}:4318"
+      - "127.0.0.1:${JAEGER_PORT:-16686}:16686"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:16686/"]
       interval: 2s
       timeout: 3s
       retries: 20
