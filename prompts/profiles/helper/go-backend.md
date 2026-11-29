@@ -54,7 +54,7 @@ the detail in `docs/patterns.md`.
 
 - Add table-driven unit tests next to the package.
 - The test protocol is `RUN=<TestName> make test`; use `make test` for the whole suite. Never run raw `go test ...`.
-- Integration tests read `TEST_DATABASE_URL` and live under `./db/...`; run them with `TEST_DATABASE_URL=... RUN=<TestName> make test` or `make test-db`.
+- Integration tests read `TEST_DATABASE_URL` and live under `./db/...`; run them with `TEST_DATABASE_URL=... RUN=<TestName> make test`.
 - Before reporting done: `make lint`, then `RUN=<TestName> make test` (or `make test` for the full suite).
 
 ## Dependencies

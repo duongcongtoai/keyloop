@@ -16,10 +16,6 @@ export PROMETHEUS_PORT
 export API_PORT
 STEPS ?= 1
 
-# The stack targets used to run through COMPOSE_STACK := $(COMPOSE) --profile
-# stack. The Compose profiles are gone, so the up/down/logs recipes below use plain
-# $(COMPOSE). Add the variable back only if you re-add the profiles.
-
 # Coverage profiles: $(COVER_BASIC_TEST) / cover-basic.out comes from `make test`,
 # COVER_HARNESS from the server the harness builds with `-cover`, and
 # COVER_COMBINED from merging the two.
@@ -32,17 +28,9 @@ COVER_BASIC_TEST ?= cover-basic.out
 #   make test COVERPKG=./internal/scheduler/...
 COVERPKG ?= ./internal/...
 
-# The build/test chain is active, plus the stack wrappers up and down. Every other
-# target is preserved verbatim in the "Temporarily disabled" block at the bottom of
-# this file; to re-enable one, uncomment its recipe and add its name back above.
-.PHONY: lint build test \
-	db-up db-down migrate-up seed harness cover help up down
-# Disabled names are not merely commented out of .PHONY: each one is stubbed above
-# with a failing recipe, so remove its stub name too when you uncomment its recipe.
-#   all  db  db-reset  clean  test-db  server  openapi  logs
-#   migrate-down  migrate-status  migrate-version  migrate-new
-# `metrics` was deleted deliberately (the canary and gRPC helpers are gone); do
-# not restore it.
+# The build/test chain is active, plus the stack wrappers up and down.
+.PHONY: build lint test \
+	db-up db-down db-reset migrate-up migrate-new seed harness cover openapi up down help
 
 build:
 	go build ./...
@@ -68,8 +56,22 @@ db-up:
 db-down:
 	$(COMPOSE) down
 
+# Drop the Postgres and Prometheus volumes, then recreate a fully migrated database.
+db-reset:
+	$(COMPOSE) down -v
+	@$(MAKE) db-up
+
 migrate-up:
 	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/migrate -cmd up
+
+# Create an empty Goose migration: make migrate-new name=create_appointments
+migrate-new:
+	@test -n "$(name)" || (echo "usage: make migrate-new name=<snake_case_name>" >&2; exit 1)
+	@last=$$(ls migrations/*.sql 2>/dev/null | sed 's|.*/||' | cut -d_ -f1 | sort -n | tail -1); \
+	next=$$(printf "%05d" $$((10#$${last:-0} + 1))); \
+	file="migrations/$${next}_$(name).sql"; \
+	printf -- '-- +goose Up\n\n-- +goose Down\n' > "$$file"; \
+	echo "created $$file"
 
 # Seeding is explicit and host-side: it needs only Postgres from Docker, so no
 # keyloop/server image has to be built. The API server never seeds on boot.
@@ -99,70 +101,17 @@ help:
 	@echo "make test             run tests (RUN=<TestName> for one test)"
 	@echo "make db-up            start Postgres and apply migrations"
 	@echo "make db-down          stop Postgres, the API server, and Prometheus"
+	@echo "make db-reset         drop the Postgres and Prometheus volumes and rebuild the database"
 	@echo "make up               build the image and start db, server, and prometheus"
 	@echo "make down             stop the server and prometheus containers"
 	@echo "make migrate-up       apply pending migrations"
+	@echo "make migrate-new      create an empty Goose migration (name=<snake_case_name>)"
 	@echo "make seed             apply migrations and seed the development data"
 	@echo "make harness          build, start, run the eight scenarios, and stop the server"
 	@echo "make cover            merge the unit-test and harness coverage profiles and print the total"
-	@echo "make help             list the active targets only"
+	@echo "make help             list the available targets"
 	@echo "make openapi          generate openapi doc"
 
-
-.PHONY: metrics openapi db all clean test-db db-reset server logs
-
-# --- Temporarily disabled: not needed for the build/test workflow -------------
-# Re-enable by uncommenting the target and its .PHONY entry.
-# Recipe lines keep their leading TAB, so uncommenting yields a valid rule.
-# Nothing here was deleted; each body is the text the target had before.
-#
-# all: lint build test
-#
-# # Alias for db-up.
-# db: db-up
-#
-# # Drop the volume and recreate a fully migrated database.
-# db-reset:
-#	$(COMPOSE) down -v
-#	@$(MAKE) db-up
-#
-# clean:
-#	go clean -testcache
-#	rm -rf bin
-#
-# test-db: db-up
-#	TEST_DATABASE_URL="$(DATABASE_URL)" go test ./db/...
-#
-# server:   ## run the REST API
-#	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/server
-#
-#
-# migrate-down:
-#	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/migrate -cmd down -steps $(STEPS)
-#
-# migrate-status:
-#	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/migrate -cmd status
-#
-# migrate-version:
-#	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/migrate -cmd version
-#
-# # Create an empty Goose migration: make migrate-new name=create_appointments
-# migrate-new:
-#	@test -n "$(name)" || (echo "usage: make migrate-new name=<snake_case_name>" >&2; exit 1)
-#	@last=$$(ls migrations/*.sql 2>/dev/null | sed 's|.*/||' | cut -d_ -f1 | sort -n | tail -1); \
-#	next=$$(printf "%05d" $$((10#$${last:-0} + 1))); \
-#	file="migrations/$${next}_$(name).sql"; \
-#	printf -- '-- +goose Up\n\n-- +goose Down\n' > "$$file"; \
-#	echo "created $$file"
-#
-# # Containerized seeding from the earlier migration pass. It needs the
-# # keyloop/server image, so it is parked here under its own name; `seed` above is
-# # the active, host-side form. Re-enabling this one means replacing `seed`.
-# seed-container: up  ## seed the development data in a container one-shot
-#	$(COMPOSE) run --rm seed
-#
-# Formerly stack-up / stack-down / stack-logs, which prefixed every command with
-# COMPOSE_STACK := $(COMPOSE) --profile stack.
 up:   ## build the server image and start db, server, and prometheus
 	@$(MAKE) db-up
 	$(COMPOSE) up -d --build --wait $(STACK_SERVICE) $(METRICS_SERVICE)
@@ -184,7 +133,3 @@ up:   ## build the server image and start db, server, and prometheus
 
 down: ## stop the server and prometheus containers, keep Postgres running
 	$(COMPOSE) down $(STACK_SERVICE) $(METRICS_SERVICE)
-#
-# logs: ## follow the server and prometheus logs
-#	$(COMPOSE) logs -f $(STACK_SERVICE) $(METRICS_SERVICE)
-# ------------------------------------------------------------------------------

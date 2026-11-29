@@ -28,10 +28,6 @@ make seed        # apply migrations and seed the development data (host-side)
 make harness     # start the server, run the 8-scenario client harness, stop the server
 ```
 
-The build/test chain needs Docker only for Postgres. `make seed`, `make harness`, and
-`make cover` starts go program in host rather than relying on docker container.
-
-
 ## Development
 
 ```bash
@@ -45,16 +41,7 @@ Tests run through `make test`; use `RUN=<TestName> make test` for a single test.
 database integration tests under `./db/...` read `TEST_DATABASE_URL`, so run them with
 `TEST_DATABASE_URL=<dsn> RUN=<TestName> make test`.
 
-
 ### Containerized stack
-
-The Compose file no longer uses profiles, so `server` and `prometheus` are ordinary
-services, and `make up` and `make down` are the runtime entry points: `make up` builds
-the image and starts db, server, and prometheus, and `make down` stops the two app
-containers and keeps Postgres. `make server` stays disabled, so run the API in
-containers with `make up`, or host-side with `go run ./cmd/server` after `make seed`.
-The `logs` and containerized-seed wrappers stay disabled, so drive those with `docker
-compose` directly:
 
 ```bash
 docker compose up -d --build server prometheus   # API on :8081, Prometheus on :9090
@@ -63,27 +50,11 @@ docker compose logs -f server prometheus
 docker compose run --rm seed                     # containerized seeding, needs the image
 ```
 
-`server` publishes `${API_PORT:-8081}` and `prometheus` publishes
-`${PROMETHEUS_PORT:-9090}`; the published `db` port (55432) is unchanged. Prometheus
-scrapes `server:8080/metrics` inside the Compose network. The `seed` service is a
-one-shot: no ports, no healthcheck, never started by `up`, and it runs `/keyloop-seed`
-against `postgres://postgres:postgres@db:5432/keyloop`. The image builds both
-`/keyloop-server` and `/keyloop-seed`.
-
-Without `GET /metrics` on the server the scrape fails with
-`server returned HTTP status 404 Not Found` even though every container reports
-healthy, so the `up` target ends by polling the Prometheus targets API and
-exiting non-zero when the `keyloop` job is not `up`.
-
-`make db-up` starts Postgres only. `make db-down` is project-wide and stops Postgres
-too. `docker compose down server prometheus` is scoped to the two app containers, so
-Postgres keeps running and the Prometheus history survives a down/up cycle.
-
-`make harness` and `make cover` stay host-side. The harness server binds loopback
-only, so it is not scrapeable.
-
-See `AGENTS.md` for the repository guide and `docs/patterns.md` for the coding
-patterns.
+`make up` builds the server image and starts db, server, and prometheus; `make down`
+stops the two app containers and keeps Postgres. The API is published on
+`${API_PORT:-8081}` and Prometheus on `${PROMETHEUS_PORT:-9090}`, and Prometheus
+scrapes `server:8080/metrics` inside the Compose network. Regenerate the committed
+`openapi/openapi.json` with `make openapi`.
 
 ## Coverage
 
@@ -131,12 +102,10 @@ Commands:
 ```bash
 make db-up            # start Postgres and apply every pending migration
 make db-down          # stop Postgres, the API server, and Prometheus
+make db-reset         # drop the Postgres and Prometheus volumes and rebuild
 make migrate-up       # apply pending migrations
+make migrate-new name=create_appointments  # create the next numbered migration file
 ```
-
-The remaining migration targets are commented out in the Makefile's `Temporarily
-disabled` block, together with `make test-db`. Uncomment them, or call the CLI
-directly with `DATABASE_URL=<dsn> go run ./cmd/migrate -cmd <up|down|status|version>`.
 
 The development database listens on `localhost:55432` and uses database
 `keyloop`. Override with `DB_PORT` or `DATABASE_URL`.

@@ -266,15 +266,8 @@ DROP TABLE ...
 - `db/migrate` wraps Goose so an application can call `migrate.Up(ctx, db)` on
   startup. `cmd/migrate` is the CLI used by the Makefile.
 - Never edit an applied migration. Add a new numbered file with
-  `make migrate-new name=<snake_case_name>`. That target is currently commented out
-  in the Makefile, so either re-enable it or create the next numbered file by hand.
-- Every migration has a Down section. `make migrate-down` rolls back one
-  migration by default; pass `STEPS=n` for more.
-- The Makefile keeps only `migrate-up` active. `migrate-down`, `migrate-status`,
-  `migrate-version`, `migrate-new`, `db-reset`, `test-db`, `all`, `db`, `clean`,
-  `server`, `openapi`, and `logs` are preserved, commented out, in the
-  `Temporarily disabled` block at the end of the file; `up` and `down` are active
-  again.
+  `make migrate-new name=<snake_case_name>`.
+- Every migration has a Down section.
 - The development database is Docker Compose:
 
 ```bash
@@ -283,10 +276,8 @@ make migrate-up   # apply pending migrations
 make seed         # host-side: migrations plus the development data
 ```
 
-- `make db-down` is project-wide and stops Postgres too. To take only the API and
-  Prometheus down, use `docker compose down server prometheus`.
-- The database tests under `./db/...` read `TEST_DATABASE_URL`; with `make test-db`
-  disabled, run them with `TEST_DATABASE_URL=<dsn> RUN=<TestName> make test`.
+- The database tests under `./db/...` read `TEST_DATABASE_URL`; run them with
+  `TEST_DATABASE_URL=<dsn> RUN=<TestName> make test`.
 
 - `DATABASE_URL` overrides the default
   `postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable`.
