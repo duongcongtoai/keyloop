@@ -1,7 +1,7 @@
 .git
 .opencode
 *.out
-plan.md
+system-design.md
 prompts/
 docs/
 openapi/

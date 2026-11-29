@@ -97,6 +97,10 @@ if _, err := b.store.GetDealership(ctx, req.DealershipID); err != nil {
 - `func` is the Go function name, receiver-qualified for methods: `"main"`,
   `"Booking.CheckAvailability"`. Never a package path, a file name, or a value
   resolved at runtime.
+- `trace_id` and `span_id` come from `tracing.WithTrace(ctx, logger)`, the
+  outermost call that builds the per-function object. They are absent when the
+  context carries no span: the normal state in a test, and the state of any span
+  the process default produces when no OTLP endpoint is configured.
 - Include the arguments that make the line traceable, not every argument. Add a
   value only when the function acts on it.
 - Values that exist only inside one branch - `attempt`, a branch-local ID - are
@@ -117,8 +121,19 @@ the failed lookup - and the level says what this layer does next.
 | retries, wraps, or translates it and lets it travel | Debug | yes |
 | recovers and continues | Debug | no |
 | stops: no retry left, the error escapes to a caller | Error | yes |
-| produces a business rejection, such as validation or a conflict | no log, the metric records it | no |
+| produces an expected outcome nobody needs afterwards, such as an ordinary validation reject | no log, the metric counts it | no |
 | reaches the top boundary unclassified | Error | yes |
+
+The test is whether the line helps someone debug later, not whether the outcome
+is an error. Log where the information is worth having: an error, a branch that
+rarely runs, or a decision that changed the outcome. Skip the routine expected
+path, a successful read or an ordinary validation reject, because the metrics
+already count that volume and one line per request buries the rare events. The
+counterexample in this codebase: a candidate-pair conflict is a business outcome
+rather than a fault, and it is logged anyway, at `Debug` in
+`internal/scheduler/service/service.go` while the retry loop still has
+alternatives, and at `Error` from `fail` in `internal/scheduler/huma.go` once it
+escapes to the boundary.
 
 - One `Error` per failure, at the layer that stops; every layer below it logs at
   `Debug`.
