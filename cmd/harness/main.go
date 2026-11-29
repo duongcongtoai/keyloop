@@ -11,8 +11,8 @@
 //
 // Managed mode must be told which database to start its server against: the
 // resolved -database-url (which defaults to $DATABASE_URL) has to be non-empty,
-// because the command carries no DSN default of its own. External mode needs
-// neither: the server it drives already has a database.
+// because the command carries no DSN default of its own. External mode requires
+// no DSN at all: the server it drives already has a database.
 //
 // Managed mode can additionally instrument the server it builds: -coverprofile
 // compiles it with -cover, points the process at a $GOCOVERDIR inside the

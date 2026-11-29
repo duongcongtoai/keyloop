@@ -9,8 +9,9 @@ Run from the repository root, in this order:
 
 1. `RUN=<TestName> make test` for one test; `make test` for the suite. Never run raw `go test ...`; the repository protocol is `make test`.
 2. Database-backed tests: `RUN=<TestName> make test`. `make test` exports `DATABASE_URL` from the Makefile default, so a reachable Postgres (`make db-up`) is all they need.
-3. `make harness` — start Postgres, apply migrations, start the server on
-   `127.0.0.1:18080`, run the 8-scenario client harness, and stop the server.
+3. `make harness` — start Postgres, apply migrations, seed the development data,
+   build and start the server on a free loopback port the harness picks itself (the
+   target passes no `-port`), run the 8-scenario client harness, and stop the server.
 
 ## Integration tests
 

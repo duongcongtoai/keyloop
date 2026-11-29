@@ -538,6 +538,18 @@ func TestParseFlags(t *testing.T) {
 			},
 		},
 		{
+			// The flag alone satisfies managed mode: with no DATABASE_URL, naming the
+			// database through -database-url is enough to start a server.
+			name:  "-database-url alone satisfies managed mode",
+			dbEnv: "",
+			args:  []string{"-database-url", "postgres://from/flag"},
+			want: config{
+				databaseURL:  "postgres://from/flag",
+				readyTimeout: defaultReadyTimeout,
+				timeout:      defaultRunTimeout,
+			},
+		},
+		{
 			name:    "a port above the maximum is rejected",
 			args:    []string{"-port", "70000"},
 			wantErr: "-port must be between 0 and 65535",

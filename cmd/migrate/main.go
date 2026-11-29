@@ -15,7 +15,8 @@ import (
 )
 
 // main runs the requested Goose command against the database named by -dsn, or by
-// DATABASE_URL when the flag is absent.
+// DATABASE_URL when the flag is absent, and names whichever input is missing when
+// neither supplies a DSN.
 func main() {
 	dsn := flag.String("dsn", os.Getenv("DATABASE_URL"), "Postgres DSN (defaults to $DATABASE_URL)")
 	command := flag.String("cmd", "up", "up, down, status, or version")
@@ -23,9 +24,24 @@ func main() {
 	timeout := flag.Duration("timeout", 60*time.Second, "operation timeout")
 	flag.Parse()
 
+	// dsnSet records whether -dsn appeared at all: flag.Visit reports only the flags
+	// the operator set, and the flag's own default is $DATABASE_URL, so an empty
+	// value with -dsn present came from the flag rather than from the environment.
+	dsnSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "dsn" {
+			dsnSet = true
+		}
+	})
+
 	// There is no built-in DSN: the Makefile owns the development default, so an
-	// empty value here is a mistake rather than a request for the dev database.
+	// empty value here is a mistake rather than a request for the dev database. The
+	// message names whichever input was empty, because telling someone "DATABASE_URL
+	// is not set" after they passed -dsn '' points them at the wrong knob.
 	if *dsn == "" {
+		if dsnSet {
+			fail("-dsn must not be empty: pass a DSN, or drop the flag to use $DATABASE_URL")
+		}
 		fail("DATABASE_URL is not set: export it or pass -dsn")
 	}
 
