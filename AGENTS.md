@@ -1,4 +1,4 @@
-# helper repository guide
+# keyloop repository guide
 
 The keyloop repository: Go module `github.com/duongcongtoai/keyloop`.
 

@@ -1,4 +1,4 @@
-# helper Repository Profile — Go Library
+# keyloop Repository Profile — Go Backend
 
 This repository is the keyloop service, whose `db`, `log`, and `metrics` packages
 are reusable libraries. Follow the patterns below and the detail in
@@ -7,8 +7,7 @@ are reusable libraries. Follow the patterns below and the detail in
 ## Package boundaries
 
 - `log` depends only on `zerolog`.
-- `metrics` depends only on Prometheus. The canary and gRPC helpers were deleted;
-  do not reintroduce them.
+- `metrics` depends only on Prometheus.
 - `db` subpackages may depend on GORM, pgx, and `metrics`, but must not depend on
   `log` or on each other in a cycle.
 - Do not introduce company-internal imports. The module must build with the

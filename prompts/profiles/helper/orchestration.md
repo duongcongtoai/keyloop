@@ -1,4 +1,4 @@
-# helper Repository Profile — Orchestration
+# keyloop Repository Profile — Orchestration
 
 This repository is the keyloop service, whose `log`, `metrics`, and `db` packages
 are reusable libraries. It contains only the

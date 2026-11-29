@@ -1,4 +1,4 @@
-# helper Repository Profile — QA
+# keyloop Repository Profile — QA
 
 This repository is a standalone Go module. Verification is local and
 dependency-light. You verify and report; you never modify the tree.

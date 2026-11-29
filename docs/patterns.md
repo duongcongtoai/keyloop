@@ -1,7 +1,6 @@
 # Coding patterns
 
-Patterns copied and adapted from the original `log-helper`, `metrics-helper`,
-and `db-helper` modules. Follow these when changing the library.
+Patterns for this repository's packages. Read this before changing any package.
 
 ## 1. Package layout
 
