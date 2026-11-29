@@ -44,7 +44,7 @@ RUN ?= .
 
 test:
 	go clean -testcache
-	DATABASE_URL="$(DATABASE_URL)" go test -p 1 ./... -vet=off -run '$(RUN)' -coverpkg=$(COVERPKG) -coverprofile $(COVER_BASIC_TEST)
+	DATABASE_URL="$(DATABASE_URL)" go test -p 8 ./... -vet=off -run '$(RUN)' -coverpkg=$(COVERPKG) -coverprofile $(COVER_BASIC_TEST)
 
 # Start Postgres, wait for its healthcheck, then apply every pending migration.
 db-up:

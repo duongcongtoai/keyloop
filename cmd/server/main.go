@@ -18,6 +18,7 @@ import (
 	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 	"github.com/duongcongtoai/keyloop/internal/scheduler/service"
 	"github.com/duongcongtoai/keyloop/log"
+	"github.com/rs/zerolog"
 	gormio "gorm.io/gorm"
 )
 
@@ -40,12 +41,12 @@ func main() {
 	// There is no built-in DSN: the Makefile and docker-compose own the defaults,
 	// so an unset DATABASE_URL is a mistake the operator has to hear about.
 	if databaseURL == "" {
-		logger.Fatal().Msg("DATABASE_URL is required: export it or run through the Makefile")
+		logger.Fatal().Str("func", "main").Msg("DATABASE_URL is required: export it or run through the Makefile")
 	}
 
 	ctx := context.Background()
 
-	logger.Info().Str("dsn", redactDSN(databaseURL)).Msg("connecting to database")
+	logger.Info().Str("func", "main").Str("dsn", redactDSN(databaseURL)).Msg("connecting to database")
 	// OpenAndInitializeDB applies the pool configuration and registers the
 	// database/sql connection-pool collector, so the exported metrics include
 	// go_db_stats_connections_* from the first scrape.
@@ -53,17 +54,17 @@ func main() {
 	gormConfig := &gormio.Config{Logger: dbprovider.NewLogger(logger)}
 	provider, err := dbprovider.OpenAndInitializeDB(ctx, databaseURL, "", gormConfig, &cfg)
 	if err != nil {
-		logger.Fatal().Err(err).Msg("failed to connect to database")
+		logger.Fatal().Str("func", "main").Err(err).Msg("failed to connect to database")
 	}
 
 	sqlDB, err := provider.GetDB(context.Background()).DB()
 	if err != nil {
-		logger.Fatal().Err(err).Msg("failed to retrieve underlying sql.DB")
+		logger.Fatal().Str("func", "main").Err(err).Msg("failed to retrieve underlying sql.DB")
 	}
 
-	logger.Info().Msg("running database migrations")
+	logger.Info().Str("func", "main").Msg("running database migrations")
 	if err := migrate.Up(ctx, sqlDB); err != nil {
-		logger.Fatal().Err(err).Msg("failed to apply database migrations")
+		logger.Fatal().Str("func", "main").Err(err).Msg("failed to apply database migrations")
 	}
 
 	store := model.NewGormStore(&provider)
@@ -82,23 +83,27 @@ func main() {
 	shutdownChan := make(chan os.Signal, 1)
 	signal.Notify(shutdownChan, os.Interrupt, syscall.SIGTERM)
 
-	go func() {
-		logger.Info().Str("port", port).Msg("starting HTTP server")
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Fatal().Err(err).Msg("HTTP server failed")
-		}
-	}()
+	go startServer(logger, server, port)
 
 	sig := <-shutdownChan
-	logger.Info().Str("signal", sig.String()).Msg("shutdown signal received")
+	logger.Info().Str("func", "main").Str("signal", sig.String()).Msg("shutdown signal received")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		logger.Error().Err(err).Msg("graceful shutdown failed")
+		logger.Error().Str("func", "main").Err(err).Msg("graceful shutdown failed")
 	} else {
-		logger.Info().Msg("HTTP server stopped gracefully")
+		logger.Info().Str("func", "main").Msg("HTTP server stopped gracefully")
+	}
+}
+
+// startServer serves the API until Shutdown is called. It runs on its own
+// goroutine so main can wait for the shutdown signal.
+func startServer(logger zerolog.Logger, server *http.Server, port string) {
+	logger.Info().Str("func", "startServer").Str("port", port).Msg("starting HTTP server")
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Fatal().Str("func", "startServer").Err(err).Msg("HTTP server failed")
 	}
 }
 

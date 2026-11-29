@@ -138,7 +138,7 @@ func TestFailLogsDomainErrors(t *testing.T) {
 		var logs bytes.Buffer
 		err := fmt.Errorf("book: %w", model.ErrConflict)
 
-		got := fail(zerolog.New(&logs), err)
+		got := fail(zerolog.New(&logs), "create-appointment", err)
 
 		statusErr, ok := got.(huma.StatusError)
 		require.True(t, ok, "fail must return a huma.StatusError, got %T", got)
@@ -156,7 +156,7 @@ func TestFailLogsDomainErrors(t *testing.T) {
 		var logs bytes.Buffer
 		cause := errors.New("dial tcp 10.0.0.1:5432: connection refused")
 
-		got := fail(zerolog.New(&logs), cause)
+		got := fail(zerolog.New(&logs), "create-appointment", cause)
 
 		statusErr, ok := got.(huma.StatusError)
 		require.True(t, ok, "fail must return a huma.StatusError, got %T", got)

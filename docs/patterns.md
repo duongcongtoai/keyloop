@@ -75,17 +75,100 @@ Rules:
 - UTC timestamps in RFC3339
 - no colour, for containers and log collectors
 
-Use structured fields:
+### Every event names its function
+
+Every event carries `func`, the Go function name, receiver-qualified for
+methods: `"main"`, `"fail"`, `"Booking.CreateAppointment"`. Use the source name,
+never a package path, a file name, or a value resolved at runtime.
+
+### Every event carries its function's context
+
+An event has to be readable on its own. Before a function logs anything, derive
+a logger holding `func` and everything the function already knows that a reader
+needs:
 
 ```go
-logger.Info().
-    Str("table", table).
-    Int("attempt", attempt).
-    Msg("job started")
+log := s.logger.With().
+    Str("func", "Booking.CreateAppointment").
+    Str("dealership_id", req.DealershipID.String()).
+    Str("service_type_id", req.ServiceTypeID.String()).
+    Time("start_time", req.StartTime).
+    Logger()
 ```
 
-Do not log secrets, tokens, passwords, or full DSNs. Log an error once, at the
-boundary that can act on it.
+Each event then adds only what is specific to it:
+
+```go
+log.Info().Int("attempt", attempt).Msg("job started")
+log.Error().Str("reason", reason).Err(err).Msg("booking rejected")
+```
+
+- Seed the fields with the identifiers, request parameter values, counts,
+  durations, and state transitions the function holds, so the line identifies
+  the request and the step it reached.
+- `attempt` is an example of such a value, not a required field. Add whatever
+  this function knows.
+- The test: could an operator tell which request, which entity, and which step
+  produced this line without reading the source? If not, the event is
+  incomplete.
+- Never log user-supplied free text, secrets, tokens, passwords, or full DSNs.
+  `func` never comes from input.
+
+### A derived logger stays inside its function
+
+A logger built with `.With()` belongs to the function that built it. A logger
+handed to the HTTP mux, the GORM adapter, or a worker stays bare, because those
+components add their own `func` and two `func` fields in one event is a bug. In
+`cmd/server`, `main` derives its own logger for its own events and passes the
+bare one on.
+
+### An error is logged where it is thrown, immediately
+
+An error returned by a call - a third-party library, a database driver, any
+network call - is logged in the branch that receives it, before it is wrapped
+and returned. Deferring the log to a caller is not allowed: if the caller exits,
+times out, or drops the error, the record is lost.
+
+```go
+rows, err := db.QueryContext(ctx, query)
+if err != nil {
+    log.Debug().Err(err).Msg("list appointments failed")
+    return nil, fmt.Errorf("list appointments: %w", err)
+}
+```
+
+The level follows the priority of the error:
+
+| Situation | Level | .Err | What happens next |
+| --- | --- | --- | --- |
+| Captured, and this layer recovers, retries, or translates it | Debug | yes | wrapped and returned, or retried |
+| Captured, and this layer decides it is terminal | Error | yes | returned to the caller |
+| Retry succeeded after earlier failures | Info | no | continue |
+| Business rejection produced here, such as validation or a conflict | no log, the metric records it | no | returned as a sentinel |
+| Unclassified error reaching the top boundary | Error | yes | mapped to a response or a non-zero exit |
+
+Rules:
+
+- One event per capture. A caller that receives an error which was already
+  logged wraps it with `%w` and does not log it again. Silent propagation of a
+  foreign error - `if err != nil { return err }` with no event - is a defect.
+- Exactly one `Error` event per failure: the layer that stops trying emits it.
+  Layers that keep going emit `Debug`, which is what makes a retry loop legible.
+- When a function retries, `attempt` belongs on the per-attempt `Debug` events
+  and on the final `Error`.
+- Application code uses `.Msg` with fields. `Msgf` is allowed only for a message
+  a library hands over already formatted, as GORM does in `db/gorm`.
+
+### Message style
+
+Lowercase, no trailing period. The message names the event; the fields carry
+the data:
+
+```go
+logger.Error().Str("func", "fail").Err(err).Msg("request failed")
+```
+
+Do not log secrets, tokens, passwords, or full DSNs.
 
 The GORM logger follows the same rules:
 
@@ -247,6 +330,8 @@ Before opening a change:
 - [ ] `go build ./...` passes.
 - [ ] `RUN=<TestName> make test` (or `make test`) passes.
 - [ ] New exported API has a doc comment and a test.
+- [ ] Every caught error is logged where it was captured, and each event carries
+  `func` plus the context of its function.
 
 ## 11. Migrations
 

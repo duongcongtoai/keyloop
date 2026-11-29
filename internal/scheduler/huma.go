@@ -113,10 +113,16 @@ func mapError(err error) error {
 //
 // Huma writes whatever a handler returns and never logs it, so this is the only
 // place a domain error is recorded. It restores the log line the deleted
-// net/http handler emitted from handleError. Huma's validation failures never
-// reach a handler, so they stay unlogged, exactly as before the migration.
-func fail(logger zerolog.Logger, err error) error {
-	logger.Error().Err(err).Msg("request failed")
+// net/http handler emitted from handleError. operation is the Huma OperationID
+// of the failing route, so the log line identifies the endpoint while func
+// identifies the function. Huma's validation failures never reach a handler, so
+// they stay unlogged, exactly as before the migration.
+func fail(logger zerolog.Logger, operation string, err error) error {
+	logger.Error().
+		Str("func", "fail").
+		Str("operation", operation).
+		Err(err).
+		Msg("request failed")
 	return mapError(err)
 }
 
@@ -198,7 +204,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	}, func(ctx context.Context, in *createAppointmentInput) (*createAppointmentOutput, error) {
 		resp, err := svc.CreateAppointment(ctx, in.Body)
 		if err != nil {
-			return nil, fail(logger, err)
+			return nil, fail(logger, "create-appointment", err)
 		}
 		return &createAppointmentOutput{Body: *resp}, nil
 	})
@@ -214,7 +220,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	}, func(ctx context.Context, in *appointmentIDInput) (*appointmentOutput, error) {
 		resp, err := svc.GetAppointment(ctx, in.ID)
 		if err != nil {
-			return nil, fail(logger, err)
+			return nil, fail(logger, "get-appointment", err)
 		}
 		return &appointmentOutput{Body: *resp}, nil
 	})
@@ -230,23 +236,25 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	}, func(ctx context.Context, in *listAppointmentsInput) (*appointmentListOutput, error) {
 		filter, err := newAppointmentFilter(in)
 		if err != nil {
-			return nil, fail(logger, err)
+			return nil, fail(logger, "list-appointments", err)
 		}
 		appointments, err := svc.ListAppointments(ctx, filter)
 		if err != nil {
-			return nil, fail(logger, err)
+			return nil, fail(logger, "list-appointments", err)
 		}
 		return &appointmentListOutput{Body: appointments}, nil
 	})
 
-	// cancelAppointment backs both cancel verbs: PATCH and POST exist for
-	// client compatibility, so the two operations share one handler and differ
-	// only in their method and unique operation ID.
-	cancelAppointment := func(ctx context.Context, in *appointmentIDInput) (*cancelAppointmentOutput, error) {
-		if err := svc.CancelAppointment(ctx, in.ID); err != nil {
-			return nil, fail(logger, err)
+	// cancelAppointment backs both cancel verbs: PATCH and POST exist for client
+	// compatibility, so the two operations share one handler body and differ only
+	// in their method and unique operation ID.
+	cancelAppointment := func(operation string) func(context.Context, *appointmentIDInput) (*cancelAppointmentOutput, error) {
+		return func(ctx context.Context, in *appointmentIDInput) (*cancelAppointmentOutput, error) {
+			if err := svc.CancelAppointment(ctx, in.ID); err != nil {
+				return nil, fail(logger, operation, err)
+			}
+			return &cancelAppointmentOutput{}, nil
 		}
-		return &cancelAppointmentOutput{}, nil
 	}
 
 	huma.Register(api, huma.Operation{
@@ -257,7 +265,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 		Description:   "Cancels the appointment and releases its resources. Cancelling an already-cancelled appointment succeeds.",
 		Tags:          []string{"appointments"},
 		DefaultStatus: http.StatusNoContent,
-	}, cancelAppointment)
+	}, cancelAppointment("cancel-appointment"))
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "cancel-appointment-post",
@@ -267,7 +275,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 		Description:   "POST alias for the PATCH cancel route, for clients that cannot send a bodyless PATCH.",
 		Tags:          []string{"appointments"},
 		DefaultStatus: http.StatusNoContent,
-	}, cancelAppointment)
+	}, cancelAppointment("cancel-appointment-post"))
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "check-availability",
@@ -284,7 +292,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 			StartTime:     in.StartTime,
 		})
 		if err != nil {
-			return nil, fail(logger, err)
+			return nil, fail(logger, "check-availability", err)
 		}
 		return &availabilityOutput{Body: *resp}, nil
 	})
@@ -300,7 +308,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	}, func(ctx context.Context, in *struct{}) (*dealershipListOutput, error) {
 		dealerships, err := svc.ListDealerships(ctx)
 		if err != nil {
-			return nil, fail(logger, err)
+			return nil, fail(logger, "list-dealerships", err)
 		}
 		return &dealershipListOutput{Body: dealerships}, nil
 	})
@@ -316,7 +324,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	}, func(ctx context.Context, in *struct{}) (*serviceTypeListOutput, error) {
 		serviceTypes, err := svc.ListServiceTypes(ctx)
 		if err != nil {
-			return nil, fail(logger, err)
+			return nil, fail(logger, "list-service-types", err)
 		}
 		return &serviceTypeListOutput{Body: serviceTypes}, nil
 	})

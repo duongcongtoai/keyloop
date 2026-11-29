@@ -62,6 +62,6 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("seed database: %w", err)
 	}
 
-	logger.Info().Msg("seeded database")
+	logger.Info().Str("func", "run").Msg("seeded database")
 	return nil
 }

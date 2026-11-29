@@ -63,11 +63,11 @@ The proposed solution uses PostgreSQL transactions and database-enforced exclusi
 | Requirement | Approach |
 | --- | --- |
 | Consistency | Database transactions and exclusion constraints |
-| Reliability | Atomic booking operations and idempotent requests |
+| Reliability | Atomic booking operations; conflicting allocations rejected and retried with another candidate pair |
 | Scalability | Stateless application instances and PostgreSQL |
 | Performance | Indexed scheduling queries and bounded availability searches |
 | Maintainability | Modular architecture and clear domain boundaries |
-| Observability | Structured logging, metrics, and distributed tracing |
+| Observability | Structured logging and Prometheus metrics |
 | Extensibility | Independent resource schedules and configurable service requirements |
 
 ## 2.3 Scope
@@ -164,103 +164,105 @@ The operation of creating an appointment and allocating all required resources a
                    |                      |
                    | Web App / API Client |
                    +----------------------+
-                              |
-                              | HTTPS
-                              v
-                   +----------------------+
-                   |       REST API       |
-                   |                      |
-                   | Request Validation   |
-                   | HTTP Responses       |
-                   +----------------------+
-                              |
-                              v
+                               |
+                               | HTTPS
+                               v
              +------------------------------------+
-             |         Application Layer         |
+             |            HTTP Handler            |
+             |     internal/scheduler/huma.go     |
              |                                    |
-             |       Booking Orchestrator        |
+             |     Huma v2 Route Registration     |
+             |          Request Decoding          |
+             |      Error To Status Mapping       |
              +------------------------------------+
-                              |
-                 +------------+------------+
-                 |                         |
-                 v                         v
-       +--------------------+    +--------------------+
-       | Availability Engine|    | Booking Manager    |
-       |                    |    |                    |
-       | Resource Eligibility|   | Resource Allocation|
-       | Schedule Evaluation|    | Transaction Control|
-       | Conflict Detection |    | Appointment Create |
-       +--------------------+    +--------------------+
-                 |                         |
-                 +------------+------------+
-                              |
-                              v
-                   +----------------------+
-                   |      PostgreSQL      |
-                   |                      |
-                   | Business Entities    |
-                   | Schedules             |
-                   | Availability Blocks   |
-                   | Appointments          |
-                   | Resource Allocations  |
-                   |                      |
-                   | Exclusion Constraints |
-                   +----------------------+
+                               |
+                               v
+             +------------------------------------+
+             |          Booking Service           |
+             |          service.Booking           |
+             |                                    |
+             |        Business Validation         |
+             |   Service Duration And End Time    |
+             |  Schedule Window, Operating Hours  |
+             |   Candidate Pair Walk And Retry    |
+             |                                    |
+             |      Declares The Store Port       |
+             +------------------------------------+
+                               |
+                               | Store Port
+                               v
+             +------------------------------------+
+             |               Store                |
+             |          model.GormStore           |
+             |                                    |
+             |      Eligibility SQL Queries       |
+             | Transactional Appointment Creation |
+             |     Transactional Cancellation     |
+             +------------------------------------+
+                               |
+                               v
+             +------------------------------------+
+             |             PostgreSQL             |
+             |                                    |
+             |         Business Entities          |
+             |             Schedules              |
+             |      Availability Exceptions       |
+             |            Appointments            |
+             |        Resource Allocations        |
+             |                                    |
+             |       Exclusion Constraints        |
+             |                                    |
+             |             btree_gist             |
+             |       Half-Open [start, end)       |
+             +------------------------------------+
 
-       Cross-cutting concerns:
-       Structured Logging | Metrics | Distributed Tracing
+        Cross-cutting concerns:
+        Structured Logging | Prometheus Metrics
 ```
 
 ## 4.2 Component Responsibilities
 
-### REST API
+Earlier drafts of this document named three components that do not exist as separate types: a booking orchestrator, an availability engine, and a booking manager. In the implementation those roles are SQL queries plus one transaction behind a single port, and one method on `service.Booking`. The subsections below name the layers that exist in the code.
+
+### HTTP Handler
+
+`internal/scheduler/huma.go` is the composition root for the API.
 
 Responsible for:
 
-- Exposing booking endpoints.
-- Validating request structure.
-- Mapping application errors to HTTP responses.
-- Returning appointment information.
+- Registering routes with Huma v2.
+- Decoding requests and validating the wire format.
+- Mapping domain sentinel errors to HTTP statuses in `mapError`.
+- Serving the generated OpenAPI document.
 
-### Booking Orchestrator
+### Booking Service
 
-Coordinates the booking workflow.
-
-Responsibilities:
-
-- Validate business relationships.
-- Determine service duration.
-- Request eligible and available resources.
-- Invoke the booking transaction.
-- Return the final booking result.
-
-### Availability Engine
-
-Responsible for calculating resource availability.
-
-It performs two separate operations:
-
-1. Eligibility evaluation.
-2. Time-based availability evaluation.
-
-It does not guarantee that a resource remains available after the calculation.
-
-The database remains the final authority on resource allocation.
-
-### Booking Manager
+`service.Booking` in `internal/scheduler/service` holds the workflow.
 
 Responsible for:
 
-- Starting database transactions.
-- Selecting candidate resources.
-- Creating appointment records.
-- Creating resource allocations.
-- Handling allocation conflicts.
-- Committing or rolling back transactions.
+- Validating the business relationships between customer, vehicle, dealership, and service type.
+- Deriving the end time from the service duration.
+- Building the schedule window and rejecting bookings outside operating hours.
+- Reading candidate resources and walking the candidate pairs.
+- Mapping failures to domain errors.
+
+The same layer declares the `Store` port it depends on.
+
+### Store
+
+`model.GormStore` in `internal/scheduler/model` implements the `Store` port.
+
+Responsible for:
+
+- Eligibility and availability reads, expressed as SQL queries.
+- Appointment creation and cancellation, each inside a transaction.
+
+Availability is a snapshot read. It does not guarantee that a resource is still free when the write happens. The database remains the final authority on resource allocation.
 
 ### PostgreSQL
 
-Stores all persistent domain information and enforces critical scheduling invariants.
+Persists every domain table and enforces the scheduling invariants through `btree_gist` exclusion constraints on `resource_allocations`.
 
 ---
 
@@ -431,124 +433,134 @@ Customer
    | POST /appointments
    |
    v
-+-------------------------+
-| Validate Request        |
-|                         |
-| - Customer exists       |
-| - Vehicle belongs to    |
-|   customer              |
-| - Dealership exists     |
-| - Service exists        |
-+-------------------------+
++--------------------------------+
+| HTTP Handler + Booking Service |
+|                                |
+|    - Wire format validated     |
+|       - Customer exists        |
+| - Vehicle belongs to customer  |
+|      - Dealership exists       |
+|        - Service exists        |
++--------------------------------+
    |
    v
-+-------------------------+
-| Calculate Duration      |
-|                         |
-| End = Start + Duration  |
-+-------------------------+
++--------------------------------+
+|        Booking Service         |
+|                                |
+|     End = Start + Duration     |
+|   Schedule Window Derived In   |
+|    The Dealership Timezone     |
++--------------------------------+
    |
    v
-+-------------------------+
-| Availability Engine     |
-+-------------------------+
++--------------------------------+
+|   Store: eligibility queries   |
+|                                |
+| One predicate-based SQL query  |
+|      per branch: schedule      |
+|    containment, exceptions,    |
+|      existing allocations      |
++--------------------------------+
    |
-   +--------------------------+
-   |                          |
-   v                          v
-Check Technician         Check ServiceBay
-Eligibility              Compatibility
-   |                          |
-   v                          v
-Check Working            Check Working
-Schedule                 Schedule
-   |                          |
-   v                          v
-Subtract Exceptions     Subtract Exceptions
-   |                          |
-   v                          v
-Subtract Existing       Subtract Existing
-Allocations             Allocations
-   |                          |
-   +------------+-------------+
-                |
-                v
-       Available resource pair?
-                |
-           +----+----+
-           |         |
-          No        Yes
-           |         |
-           v         v
-       HTTP 409   Begin Transaction
-                      |
-                      v
-              Select candidate pair
-                      |
-                      v
-              Create Appointment
-                      |
-                      v
-              Allocate Technician
-                      |
-                      v
-              Allocate ServiceBay
-                      |
-                      v
-                   COMMIT
-                      |
-                      v
-                  HTTP 201
+   |
+   v
+   +------------------------+
+   |                        |
+   v                        v
+FindEligibleTechnicians    FindEligibleServiceBays
+   |                        |
+   v                        v
+Qualification Valid        Supports Service Type
+   |                        |
+   v                        v
+Schedule Contains Window   Schedule Contains Window
+   |                        |
+   v                        v
+No Exception Overlap       No Exception Overlap
+   |                        |
+   v                        v
+No Active Allocation       No Active Allocation
+   |-----------+------------|
+               |
+               v
+        Available resource pair?
+            +--------+--------+
+            |                 |
+           No                Yes
+            |                 |
+            v                 v
+         HTTP 409  Booking Service <-------------------+
+                   Select next candidate pair          |
+                              |                        |
+                              v                        |
+                   Store: CreateAppointment            |
+                   One transaction inserts the         |
+                   appointment plus the two            |
+                   allocation rows                     |
+                              |                        |
+                              v                        |
+                         Commit OK?                    |
+                              |                        |
+                         +-----+-----+                 |
+                         |         |                   |
+                        Yes       No                   |
+                         |         |                   |
+                         v         v                   |
+                     HTTP 201    Exclusion Constraint  |
+                     With Both   Violation: Rollback   |
+                     Allocations           |           |
+                                           v           |
+                                More Candidate Pairs?  |
+                                           |           |
+                                      +-----+-----+    |
+                                      |         |      |
+                                     No        Yes     |
+                                      |         +------+
+                                      v
+                                    HTTP 409
 ```
 
 ## 6.4 Booking Sequence Diagram
 
-The diagram shows the message flow of a successful booking and the conflict path.
+The diagram follows the real call path, including the bounded pairwise retry driven by the exclusion constraint.
 
 ```mermaid
 sequenceDiagram
-    participant Client
-    participant API as REST API
-    participant Orchestrator as Booking Orchestrator
-    participant Engine as Availability Engine
-    participant Manager as Booking Manager
+    participant H as HTTP_Handler_huma.go
+    participant S as Booking_Service_service.Booking
+    participant St as Store_model.GormStore
     participant DB as PostgreSQL
 
-    Client->>API: POST /appointments
-    API->>DB: Check customer, vehicle, dealership, service type
-    DB-->>API: All records exist
-    API->>Orchestrator: Validated booking request
-    Orchestrator->>DB: Read service duration
-    DB-->>Orchestrator: Duration in minutes
-    Orchestrator->>Orchestrator: Derive end time from start time and duration
-    Orchestrator->>Engine: Find available resource pair
-    Engine->>DB: Read schedules, exceptions, existing allocations
-    DB-->>Engine: Candidate rows
-    Engine-->>Orchestrator: Eligible technician and compatible bay
-    alt No candidate pair
-        Orchestrator-->>API: No available resource pair
-        API-->>Client: HTTP 409
-    else Candidate pair found
-        Orchestrator->>Manager: Book with candidate pair
-        Manager->>DB: BEGIN
-        Manager->>DB: INSERT appointment
-        Manager->>DB: INSERT technician allocation
-        Manager->>DB: INSERT bay allocation
-        alt Allocations accepted
-            Manager->>DB: COMMIT
-            DB-->>Manager: Committed
-            Manager-->>Orchestrator: Confirmed appointment
-            Orchestrator-->>API: Appointment and assigned resource ids
-            API-->>Client: HTTP 201
-        else Exclusion constraint violation
-            DB-->>Manager: Overlapping allocation rejected
-            Manager->>DB: ROLLBACK
-            Manager-->>Orchestrator: Conflict, bounded retry with next candidate pair
-            Orchestrator->>Engine: Find another available resource pair
-            Engine-->>Orchestrator: Next candidate pair or none
-            Orchestrator-->>API: Scheduling conflict after bounded retries
-            API-->>Client: HTTP 409
-        end
+    H->>S: CreateAppointment(decoded request)
+    S->>St: Read dealership, service type, customer, vehicle
+    St-->>S: Domain records
+    S->>S: Check vehicle belongs to customer
+    S->>S: Derive end time and schedule window
+    S->>St: ListOperatingHours
+    St-->>S: Operating hours
+    S->>S: IsWithinOperatingHours
+    S->>St: FindEligibleTechnicians
+    St->>DB: Technician eligibility query
+    DB-->>St: Technician ids
+    St-->>S: Candidate technicians
+    S->>St: FindEligibleServiceBays
+    St->>DB: Bay eligibility query
+    DB-->>St: Bay ids
+    St-->>S: Candidate bays
+    alt Empty candidate lists
+        S-->>H: 409 conflict or 422 rule violation
+    else Candidates found
+        S->>S: Select next technician and bay pair
+        S->>St: CreateAppointment(candidate pair)
+        St->>DB: BEGIN, INSERT appointment and two allocations
+        DB-->>St: Constraint result
+        St-->>S: Committed or ErrConflict
+    end
+    alt Exclusion constraint violation
+        S->>S: On conflict, retry next pair
+        S-->>H: HTTP 409 after every pair conflicts
+    else Allocations accepted
+        S-->>H: HTTP 201 with assigned resources
     end
 ```
 
@@ -711,16 +723,6 @@ Response:
 | 422 | Business rule violation |
 | 500 | Unexpected internal error |
 
-## 7.4 Idempotency
-
-The booking endpoint should support an `Idempotency-Key` header.
-
-This prevents duplicate appointments when a client retries a request because of a network timeout.
-
-The server stores the key and its resulting response in the same transaction as the booking.
-
-A repeated request with the same key returns the original result rather than creating another appointment.
-
 ---
 
 # 8. Appointment Lifecycle
@@ -755,11 +757,10 @@ For the initial implementation, booking confirmation is immediate. Temporary hol
 | Backend | Go | Simple concurrency model and efficient API development |
 | API | REST | Simple client integration and standard HTTP semantics |
 | Database | PostgreSQL | Transactions, range types, GiST indexes, exclusion constraints |
-| Database Access | pgx / sqlc | Explicit SQL and predictable database behavior |
-| Testing | Go testing | Standard testing framework |
-| Integration Testing | Testcontainers | Real PostgreSQL environment for integration tests |
+| Database Access | GORM | Store port over the db/gorm provider with explicit hand-written SQL for the eligibility queries |
+| Migrations | Goose | Numbered SQL migrations embedded in the binary |
 | API Documentation | OpenAPI | Clear API contract |
-| Observability | OpenTelemetry | Standardized instrumentation |
+| Observability | zerolog and Prometheus client_golang | Structured logging with a GORM SQL logger that records elapsed time and slow queries; HTTP and scheduler metrics registered by name |
 | Metrics | Prometheus | Operational metrics |
 | Visualization | Grafana | Metrics and operational dashboards |
 | Packaging | Docker | Reproducible execution environment |
@@ -770,7 +771,7 @@ PostgreSQL is particularly important because it provides native mechanisms for p
 
 # 10. Observability
 
-Observability is implemented through structured logs, metrics, and distributed tracing.
+Observability is implemented through structured logs and Prometheus metrics.
 
 ## 10.1 Logging
 
@@ -784,65 +785,57 @@ Record important business events:
 - Appointment cancelled.
 - Database transaction failed.
 
-Each request should include a correlation ID.
+A correlation ID per request is a planned addition; the current logger does not emit one.
 
 Avoid logging sensitive customer information unnecessarily.
 
 ## 10.2 Metrics
 
-Suggested metrics:
+Every family is built with `metrics.Namespace("keyloop").Component(...)`, so names follow `keyloop_<component>_<name>`. Registration lives in one `var` block per package: `internal/scheduler/metrics.go` for the HTTP layer, `internal/scheduler/service/metrics.go` for the booking service.
+
+| Metric | Labels | Notes |
+| --- | --- | --- |
+| `keyloop_http_requests_total` | `operation`, `method`, `status` | Counter per registered Huma operation. |
+| `keyloop_http_request_duration_seconds` | `operation`, `method`, `status` | Histogram of handler latency. |
+| `keyloop_http_requests_in_flight` | none | Gauge of requests the server is serving. |
+| `keyloop_scheduler_appointments_total` | `result`, `reason` | `result` in `success`, `failure`. |
+| `keyloop_scheduler_availability_checks_total` | `available` | `available` in `true`, `false`. |
+| `keyloop_scheduler_cancellations_total` | `result` | `result` in `success`, `failure`. |
+| `keyloop_scheduler_allocation_search_duration_seconds` | `lookup` | `lookup` in `technician`, `bay`. |
+
+The `reason` label of `keyloop_scheduler_appointments_total` is a closed classification of the error `CreateAppointment` returns:
 
 ```
-appointment_booking_total{
-    status="confirmed"
-}
-
-appointment_booking_total{
-    status="conflict"
-}
-
-appointment_booking_duration_seconds
-
-appointment_availability_check_duration_seconds
-
-appointment_resource_allocation_conflicts_total
-
-appointment_transaction_failures_total
+success
+invalid_input
+conflict
+not_found
+no_eligible_technician
+no_eligible_bay
+outside_operating_hours
+vehicle_customer_mismatch
+internal
 ```
 
 These metrics provide insight into:
 
-- Booking success rate.
-- Booking latency.
-- Availability query performance.
-- Resource contention.
-- Database transaction failures.
+- Booking outcome, split by the domain reason a booking failed.
+- Availability decisions: how many checks found a slot free and how many did not.
+- Cancellation outcomes.
+- Eligibility-lookup latency for technicians and for service bays.
+- HTTP traffic, handler latency, and how many requests are in flight.
 
-## 10.3 Distributed Tracing
+## 10.3 Instrumentation In Code
 
-Use OpenTelemetry to trace:
+Three places in the code carry the instrumentation described above.
 
-```
-HTTP Request
-    |
-    v
-Booking Orchestrator
-    |
-    v
-Availability Engine
-    |
-    +---- Technician Query
-    |
-    +---- ServiceBay Query
-    |
-    v
-Booking Manager
-    |
-    v
-PostgreSQL Transaction
-```
+HTTP metrics are registered in `internal/scheduler/metrics.go`. A Huma middleware records rate and duration for every registered operation, and a second middleware tracks the in-flight gauge for the whole lifetime of a request.
 
-This helps identify performance bottlenecks and scheduling failures.
+Scheduler business counters and the eligibility-lookup histogram live in `internal/scheduler/service/metrics.go`. The `reason` label of `keyloop_scheduler_appointments_total` takes one of `success`, `invalid_input`, `conflict`, `not_found`, `no_eligible_technician`, `no_eligible_bay`, `outside_operating_hours`, `vehicle_customer_mismatch`, or `internal`. Classification runs on `errors.Is` over the domain sentinels, so a wrapped error is classified like the sentinel and an unclassifiable failure is recorded as `internal` instead of dropped.
+
+SQL statements are logged by the database logger built with `db/gorm.NewLogger`. It records `elapsed`, `sql`, and `rows` per statement, and emits a slow-query message when `elapsed` exceeds the configured threshold set by `WithSlowThreshold`.
+
+Distributed tracing is a documented future extension, not current behaviour.
 
 ## 10.4 Alerts
 
@@ -856,80 +849,7 @@ Potential alerts:
 
 ---
 
-# 11. Testing Strategy
-
-Testing should focus particularly on scheduling correctness and concurrency.
-
-## 11.1 Unit Tests
-
-| Test | Expected Result |
-| --- | --- |
-| Calculate service end time | Correct duration |
-| Technician has required qualification | Eligible |
-| Technician lacks qualification | Ineligible |
-| Bay supports service | Eligible |
-| Bay does not support service | Ineligible |
-| Appointment outside working hours | Unavailable |
-| Appointment overlaps exception | Unavailable |
-| Appointment exceeds working interval | Unavailable |
-| Adjacent intervals | No conflict |
-| Overlapping intervals | Conflict |
-
-## 11.2 Integration Tests
-
-Use a real PostgreSQL instance.
-
-Test:
-
-- Appointment creation.
-- Resource allocation.
-- Transaction rollback.
-- Exclusion constraint enforcement.
-- Appointment cancellation.
-- Allocation release.
-- Idempotent request handling.
-
-## 11.3 Concurrency Tests
-
-This is one of the most important test scenarios.
-
-```
-                 +----------------+
-                 |   Test Runner  |
-                 +----------------+
-                         |
-             +-----------+-----------+
-             |                       |
-             v                       v
-        Request A               Request B
-             |                       |
-             +-----------+-----------+
-                         |
-                         v
-                  PostgreSQL
-                         |
-                         v
-              Same Technician + Bay
-                         |
-                +--------+--------+
-                |                 |
-                v                 v
-             SUCCESS           CONFLICT
-```
-
-Execute multiple concurrent booking requests for the same resource and overlapping interval.
-
-Expected result:
-
-- Exactly one booking succeeds.
-- All other conflicting requests fail.
-- No partial appointment or resource allocations remain.
-
-Also test concurrent requests that use different resources to ensure they can succeed independently.
-
----
-
-# 12. Business Rules and Assumptions
+# 11. Business Rules and Assumptions
 
 The challenge does not specify every real-world scheduling rule. The following assumptions define the initial implementation.
 
@@ -951,7 +871,7 @@ The challenge does not specify every real-world scheduling rule. The following a
 | Booking conflicts | Rejected or retried with another resource |
 | Cancellation | Releases resources transactionally |
 
-## 12.1 Important Unresolved Business Questions
+## 11.1 Important Unresolved Business Questions
 
 The following questions should be clarified with the business:
 
@@ -970,7 +890,7 @@ These questions may influence future schema and scheduling changes.
 
 ---
 
-# 13. Corner Cases and Failure Handling
+# 12. Corner Cases and Failure Handling
 
 | Scenario | Expected Behavior |
 | --- | --- |
@@ -987,11 +907,10 @@ These questions may influence future schema and scheduling changes.
 | Appointment ends after closing | Reject booking |
 | Appointment duration is invalid | Reject request |
 | Two simultaneous requests | Only one conflicting allocation succeeds |
-| Client retries after timeout | Return original result using idempotency key |
 | Appointment cancellation | Release allocations |
 | Schedule modified after booking | Preserve existing appointment and flag conflicts |
 
-## 13.1 Schedule Modification
+## 12.1 Schedule Modification
 
 Recurring schedules and exceptions can change after appointments have already been confirmed.
 
@@ -1015,13 +934,13 @@ A future implementation can introduce a workflow for resolving affected appointm
 
 ---
 
-# 14. Scalability and Future Improvements
+# 13. Scalability and Future Improvements
 
 The initial architecture uses a modular monolith because the problem is relatively well-contained and requires strong transactional consistency.
 
 The design nevertheless supports future extensions.
 
-## 14.1 Stateless Application Instances
+## 13.1 Stateless Application Instances
 
 The backend does not rely on in-memory scheduling state.
 
@@ -1029,7 +948,7 @@ Multiple application instances can process booking requests simultaneously.
 
 PostgreSQL guarantees allocation consistency.
 
-## 14.2 Availability Query Optimization
+## 13.2 Availability Query Optimization
 
 For larger datasets:
 
@@ -1039,7 +958,7 @@ For larger datasets:
 - Cache relatively static configuration where appropriate.
 - Avoid precomputing and persisting all available time slots.
 
-## 14.3 Advanced Scheduling
+## 13.3 Advanced Scheduling
 
 Future resource selection strategies may include:
 
@@ -1049,7 +968,7 @@ Future resource selection strategies may include:
 - Minimizing idle periods.
 - Maximizing total appointment capacity.
 
-## 14.4 Event-Driven Extensions
+## 13.4 Event-Driven Extensions
 
 Notifications and external integrations can be introduced through domain events.
 
@@ -1077,7 +996,7 @@ This avoids losing notifications when a database transaction succeeds but an ext
 
 ---
 
-# 15. GenAI Usage in the Design Phase
+# 14. GenAI Usage in the Design Phase
 
 GenAI was used as a design and brainstorming assistant during the architecture phase.
 
@@ -1114,14 +1033,11 @@ GenAI-generated suggestions were treated as proposals rather than authoritative 
 The final architecture, assumptions, schema, and implementation details require validation through:
 
 - Review of business requirements.
-- SQL and application-level testing.
-- Concurrency testing.
-- Manual verification of database constraints.
 - Review of edge cases.
 
 ---
 
-# 16. Implementation Roadmap
+# 15. Implementation Roadmap
 
 The implementation is divided into incremental stages.
 

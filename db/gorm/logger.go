@@ -62,17 +62,17 @@ func (gz gormZerolog) LogMode(level glogger.LogLevel) glogger.Interface {
 
 // Write log at INFO level
 func (gz gormZerolog) Info(ctx context.Context, msg string, args ...interface{}) {
-	gz.log.Info().Msgf(msg, args...)
+	gz.log.Info().Str("func", "gormZerolog.Info").Msgf(msg, args...)
 }
 
 // Write log at WARN level
 func (gz gormZerolog) Warn(ctx context.Context, msg string, args ...interface{}) {
-	gz.log.Warn().Msgf(msg, args...)
+	gz.log.Warn().Str("func", "gormZerolog.Warn").Msgf(msg, args...)
 }
 
 // Write log at ERROR level
 func (gz gormZerolog) Error(ctx context.Context, msg string, args ...interface{}) {
-	gz.log.Error().Msgf(msg, args...)
+	gz.log.Error().Str("func", "gormZerolog.Error").Msgf(msg, args...)
 }
 
 // Write trace log
@@ -87,9 +87,9 @@ func (gz gormZerolog) Trace(ctx context.Context, begin time.Time, fc func() (sql
 	}
 	var evt *zerolog.Event
 	if err != nil {
-		evt = gz.log.Debug().Err(err)
+		evt = gz.log.Debug().Str("func", "gormZerolog.Trace")
 	} else {
-		evt = gz.log.Trace()
+		evt = gz.log.Trace().Str("func", "gormZerolog.Trace")
 	}
 	elapsed := time.Since(begin)
 	evt = evt.Dur("elapsed", elapsed)
@@ -99,6 +99,9 @@ func (gz gormZerolog) Trace(ctx context.Context, begin time.Time, fc func() (sql
 	}
 	if rows >= 0 {
 		evt = evt.Int64("rows", rows)
+	}
+	if err != nil {
+		evt = evt.Err(err)
 	}
 	if elapsed > gz.slowThreshold {
 		evt.Msg("Slow Query!")

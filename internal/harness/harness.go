@@ -265,6 +265,9 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 			return false, fmt.Sprintf("failed to decode response: %v", err)
 		}
 
+		fmt.Printf("Available technicians %+v\n", availResp.CandidateTechnicians)
+		fmt.Printf("Available service bays %+v\n", availResp.CandidateServiceBays)
+
 		if !availResp.Available {
 			return false, "expected available = true"
 		}
@@ -348,6 +351,8 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 		found := false
 		for _, a := range list {
 			if a.ID.String() == createdAppointmentID {
+				fmt.Printf("Found appointment at dealership %s, service bay %s, with technician %s\n",
+					a.DealershipID, a.Resources.ServiceBayID, a.Resources.TechnicianID)
 				found = true
 				break
 			}
