@@ -1,4 +1,4 @@
-# keyloop
+# Unified appointment scheduler
 
 Appointment-scheduling REST service built with Huma v2, GORM, and PostgreSQL,
 with three reusable packages in the same module: `log`, `metrics`, and `db`.

@@ -6,11 +6,13 @@
 
 **Domain:** Ownership
 
-**Version:** 1.0
+**Version:** 1.1
 
 **Architecture:** Modular Monolith
 
-**Proposed Stack:** Go, PostgreSQL, REST API
+**Stack:** Go, PostgreSQL, REST API
+
+**Status:** As built. The system described here is implemented in this repository; sections that describe unimplemented work are labelled as such.
 
 ---
 
@@ -31,7 +33,7 @@ Once these conditions are satisfied, the system creates a persistent Appointment
 
 The primary architectural challenge is maintaining scheduling consistency when multiple booking requests are processed concurrently.
 
-The proposed solution uses PostgreSQL transactions and database-enforced exclusion constraints to guarantee that a ServiceBay or Technician cannot be allocated to overlapping appointments.
+The solution uses PostgreSQL transactions and database-enforced exclusion constraints to guarantee that a ServiceBay or Technician cannot be allocated to overlapping appointments.
 
 ## 1.1 Design Principles
 
@@ -74,18 +76,14 @@ The proposed solution uses PostgreSQL transactions and database-enforced exclusi
 
 ### Included
 
-- Dealership management.
-- ServiceBay management.
-- Technician management.
-- Technician qualifications.
-- Recurring schedules.
-- Availability exceptions.
+- Dealership, ServiceBay, and Technician entities, including qualifications, recurring schedules, and availability exceptions.
 - Appointment booking.
 - Resource allocation.
 - Concurrent booking protection.
 
 ### Out of scope for the initial implementation
 
+- Dealership, ServiceBay, and Technician management: there is no API to create or change them. Resource data is provisioned through the migration schema and `cmd/seed`.
 - Payments.
 - Customer authentication and authorization.
 - Appointment notifications.
@@ -221,8 +219,6 @@ The operation of creating an appointment and allocating all required resources a
 ```
 
 ## 4.2 Component Responsibilities
-
-Earlier drafts of this document named three components that do not exist as separate types: a booking orchestrator, an availability engine, and a booking manager. In the implementation those roles are SQL queries plus one transaction behind a single port, and one method on `service.Booking`. The subsections below name the layers that exist in the code.
 
 ### HTTP Handler
 
@@ -760,8 +756,8 @@ For the initial implementation, booking confirmation is immediate. Temporary hol
 | Database Access | GORM | Store port over the db/gorm provider with explicit hand-written SQL for the eligibility queries |
 | Migrations | Goose | Numbered SQL migrations embedded in the binary |
 | API Documentation | OpenAPI | Clear API contract |
-| Observability | zerolog, Prometheus client_golang, and the OpenTelemetry Go SDK | Structured logging with a GORM SQL logger that records elapsed time and slow queries; HTTP and scheduler metrics registered by name; distributed tracing of the request, the booking service, and the store as §10.4 describes |
-| Metrics | Prometheus | Operational metrics |
+| Logging | zerolog | Structured logging with a GORM SQL logger that records elapsed time and slow queries (§10.1) |
+| Metrics | Prometheus, client_golang | HTTP and scheduler metrics registered by name (§10.2) |
 | Distributed Tracing | OpenTelemetry Go SDK, OTLP/HTTP | Specified in §10.4 and built for the HTTP, service, and store levels; local backend Jaeger over OTLP/HTTP, deployment backend set by OTEL_EXPORTER_OTLP_ENDPOINT |
 | Visualization | Grafana | Metrics and operational dashboards |
 | Packaging | Docker | Reproducible execution environment |
@@ -928,6 +924,8 @@ These questions may influence future schema and scheduling changes.
 
 # 12. Corner Cases and Failure Handling
 
+Except where marked *Unhandled*, every row below is enforced by the implementation.
+
 | Scenario | Expected Behavior |
 | --- | --- |
 | No qualified technician | Reject booking |
@@ -944,15 +942,13 @@ These questions may influence future schema and scheduling changes.
 | Appointment duration is invalid | Reject request |
 | Two simultaneous requests | Only one conflicting allocation succeeds |
 | Appointment cancellation | Release allocations |
-| Schedule modified after booking | Preserve existing appointment and flag conflicts |
+| Schedule modified after booking | Unhandled. Schedules are seeded, not modified at runtime. See §12.1. |
 
-## 12.1 Schedule Modification
+## 12.1 Schedule Modification (Unhandled)
 
-Recurring schedules and exceptions can change after appointments have already been confirmed.
+Recurring schedules and exceptions are provisioned through migrations and seed data. There is no API to change them, so this case does not arise at runtime and the system does not handle it.
 
-The system must not silently invalidate existing appointments.
-
-For example:
+If schedule management is introduced later, a schedule change must not silently invalidate confirmed appointments. For example:
 
 ```
 Existing appointment:
@@ -961,12 +957,12 @@ Existing appointment:
 Technician schedule updated:
     08:00 - 09:00
 
-Result:
+Expected of such a future implementation:
     Existing appointment remains confirmed.
-    Schedule update should flag the conflict.
+    The update should flag the conflict.
 ```
 
-A future implementation can introduce a workflow for resolving affected appointments.
+No conflict detection or resolution workflow exists today.
 
 ---
 
@@ -1032,11 +1028,11 @@ This avoids losing notifications when a database transaction succeeds but an ext
 
 ---
 
-# 14. Implementation Roadmap
+# 14. Implementation Status
 
-The implementation is divided into incremental stages.
+The implementation landed in incremental stages. All eight are complete and in the repository today; the table records what each stage delivered.
 
-| Stage | Deliverable |
+| Stage | Delivered |
 | --- | --- |
 | 1 | Domain entities and database schema: the Goose migration `migrations/00001_create_scheduler_schema.sql`, with `btree_gist`, every domain table, and the exclusion constraint on `resource_allocations` |
 | 2 | Dealership and resource schedules: recurring weekday operating hours, technician shifts, and bay hours interpreted in the dealership timezone, plus availability exceptions |
@@ -1046,7 +1042,5 @@ The implementation is divided into incremental stages.
 | 6 | Observability: the `log`, `metrics`, and `db` packages, the HTTP and scheduler metrics registered in `internal/scheduler/metrics.go` and `internal/scheduler/service/metrics.go`, the GORM SQL logger, and the Prometheus scrape configuration in `monitoring/` |
 | 7 | Acceptance gate and packaging: the eight HTTP scenarios in `internal/harness` driven by `cmd/harness`, explicit seeding through `internal/seed` and `cmd/seed`, merged coverage in `cmd/covermerge`, and the Compose stack in `make up` |
 | 8 | Distributed tracing per §10.4: the `tracing/` package, the `otelhttp` server span renamed and annotated by `internal/scheduler/tracing.go`, the `Booking.<Method>` service spans, the `GormStore.<Method>` store spans, `trace_id` and `span_id` on the per-function logger, and the Jaeger all-in-one service in the `make up` stack |
-
-All eight stages are in the repository today.
 
 The trace ends at the store call by design, and the statement-level detail is the `elapsed` line the GORM logger writes for the statements the store call issued, as §10.4 explains.
