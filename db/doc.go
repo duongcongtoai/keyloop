@@ -1,3 +1,3 @@
-package dbhelper
-
-// Actual utilities are found in sub-directories.
+// Package db holds no code of its own; the actual utilities are found in
+// sub-directories.
+package db
