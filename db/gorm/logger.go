@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/duongcongtoai/keyloop/tracing"
 	"github.com/rs/zerolog"
 	"gorm.io/gorm"
 	glogger "gorm.io/gorm/logger"
@@ -85,11 +86,12 @@ func (gz gormZerolog) Trace(ctx context.Context, begin time.Time, fc func() (sql
 		// Ignore
 		return
 	}
+	log := tracing.WithTrace(ctx, gz.log)
 	var evt *zerolog.Event
 	if err != nil {
-		evt = gz.log.Debug().Str("func", "gormZerolog.Trace")
+		evt = log.Debug().Str("func", "gormZerolog.Trace")
 	} else {
-		evt = gz.log.Trace().Str("func", "gormZerolog.Trace")
+		evt = log.Trace().Str("func", "gormZerolog.Trace")
 	}
 	elapsed := time.Since(begin)
 	evt = evt.Dur("elapsed", elapsed)
