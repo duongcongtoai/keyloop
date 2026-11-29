@@ -3,9 +3,7 @@ SHELL := bash
 PROJECT := keyloop
 ROOTDIR := $(shell pwd)
 
-# DATABASE_URL is the only database knob: this line holds the one development
-# default, nothing in Go falls back to a DSN, and the Postgres host port is fixed
-# in docker-compose.yml, so a different target means overriding this value.
+# DATABASE_URL is the only database knob; the dev port is fixed in docker-compose.yml.
 DATABASE_URL ?= postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable
 COMPOSE ?= docker compose
 DB_SERVICE ?= db

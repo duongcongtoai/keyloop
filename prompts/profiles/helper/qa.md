@@ -15,8 +15,8 @@ Run from the repository root, in this order:
 
 ## Integration tests
 
-Database-backed tests read `DATABASE_URL`, and nothing falls back to a hard-coded
-DSN, so they need a reachable Postgres. `make test` exports the Makefile default:
+Database-backed tests read `DATABASE_URL`, so they need a reachable Postgres.
+`make test` exports the Makefile default:
 
 ```bash
 make db-up
@@ -29,9 +29,9 @@ Or for targeted tests, against a database other than the default:
 DATABASE_URL=<dsn> RUN=TestFoo make test
 ```
 
-When `DATABASE_URL` is unset or the database is unreachable, those tests fail with
-a clear message rather than skip: report that they could not run and do not claim
-they passed. Never recreate or reset the database to make a test pass.
+When `DATABASE_URL` is unset or the database is unreachable, these tests fail
+rather than skip: report that they could not run and do not claim they passed.
+Never recreate or reset the database to make a test pass.
 
 ## Harness
 
