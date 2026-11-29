@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/duongcongtoai/helper/scheduler/model"
-	"github.com/duongcongtoai/helper/scheduler/service"
+	"github.com/duongcongtoai/helper/internal/scheduler/model"
+	"github.com/duongcongtoai/helper/internal/scheduler/service"
 	"github.com/google/uuid"
 )
 

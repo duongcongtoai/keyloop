@@ -27,18 +27,19 @@ Dockerfile         multi-stage image: golang:1.27-bookworm build, alpine:3.22 ru
                    builds /keyloop-server and /keyloop-seed
 .dockerignore      keeps coverage profiles and docs out of the build context
 monitoring/        Prometheus scrape configuration for the containerized stack
-scheduler/         composition root: HTTP handler, port assertions
-scheduler/model/   domain entities, value types, and the GORM repository
-scheduler/service/ booking orchestration, request/response types, Store port
+internal/scheduler/         composition root: HTTP handler, port assertions
+internal/scheduler/model/   domain entities, value types, and the GORM repository
+internal/scheduler/service/ booking orchestration, request/response types, Store port
 ```
 
-A domain follows the same shape: `${domain}/model/` holds entities, pure rules,
-and the repository implementation, `${domain}/service/` holds orchestration, the
+Domains live under `internal/`. A domain follows the same shape:
+`internal/${domain}/model/` holds entities, pure rules, and the repository
+implementation, `internal/${domain}/service/` holds orchestration, the
 `Store` port, and the request/response types the HTTP layer uses, and
-`${domain}/` is the composition root that wires adapters around them. The
-dependency direction is
-`${domain} -> ${domain}/service -> ${domain}/model`; see section 12 for the
-request/response rules.
+`internal/${domain}/` is the composition root that wires adapters around them.
+The dependency direction is
+`internal/${domain} -> internal/${domain}/service -> internal/${domain}/model`;
+see section 12 for the request/response rules.
 
 Acceptance testing has one entry point. `cmd/harness` owns the process lifecycle of
 managed mode - build `./cmd/server`, pick a free loopback port, start it, wait for
@@ -154,7 +155,7 @@ db := provider.GetDB(ctx)
 ```
 
 A domain's concrete repository lives in the domain's `model` package, for
-example `scheduler/model/store.go`, and the `service` package only declares the
+example `internal/scheduler/model/store.go`, and the `service` package only declares the
 `Store` port it needs, so the port assertion belongs in the composition root.
 
 `Transaction` stores the transaction in the context, so nested calls use it:
@@ -271,8 +272,9 @@ DROP TABLE ...
   migration by default; pass `STEPS=n` for more.
 - The Makefile keeps only `migrate-up` active. `migrate-down`, `migrate-status`,
   `migrate-version`, `migrate-new`, `db-reset`, `test-db`, `all`, `db`, `clean`,
-  `server`, `openapi`, and `up`/`down`/`logs` are preserved, commented out, in the
-  `Temporarily disabled` block at the end of the file.
+  `server`, `openapi`, and `logs` are preserved, commented out, in the
+  `Temporarily disabled` block at the end of the file; `up` and `down` are active
+  again.
 - The development database is Docker Compose:
 
 ```bash
@@ -301,9 +303,9 @@ indirection: handlers decode a request, call the service, and encode the
 response.
 
 ```
-${domain}/model     entities, pure value types (no json tags)
-${domain}/service   orchestration, Store port, request/response types, mappers
-${domain}/          composition root: HTTP handler, adapters
+internal/${domain}/model     entities, pure value types (no json tags)
+internal/${domain}/service   orchestration, Store port, request/response types, mappers
+internal/${domain}/          composition root: HTTP handler, adapters
 ```
 
 Rules:
@@ -340,12 +342,12 @@ Enforce the boundary with:
 
 ```bash
 # no transport shapes in the domain
-grep -rn 'json:"' --include='*.go' ${domain}/model        # must print nothing
+grep -rn 'json:"' --include='*.go' internal/${domain}/model  # must print nothing
 
 # no entity embedded in a request/response struct
-grep -rn 'model\.' --include='*.go' ${domain}/service/response.go
+grep -rn 'model\.' --include='*.go' internal/${domain}/service/response.go
 # only mapper bodies and function parameters may match, never a struct field
 ```
 
 The `scheduler` domain follows these rules: its request/response types live in
-`scheduler/service`, and `scheduler/model` carries no `json` tags.
+`internal/scheduler/service`, and `internal/scheduler/model` carries no `json` tags.

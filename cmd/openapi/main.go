@@ -14,7 +14,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/rs/zerolog"
 
-	"github.com/duongcongtoai/helper/scheduler"
+	"github.com/duongcongtoai/helper/internal/scheduler"
 )
 
 // main parses the flags, regenerates the OpenAPI document at the -out path, and

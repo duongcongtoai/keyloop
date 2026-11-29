@@ -48,10 +48,10 @@ func TestCoverMerge(t *testing.T) {
 		{
 			name: "module import paths are kept verbatim",
 			bodies: []string{
-				"mode: set\ngithub.com/duongcongtoai/helper/scheduler/service/service.go:10.2,12.3 3 0\n",
-				"mode: set\ngithub.com/duongcongtoai/helper/scheduler/service/service.go:10.2,12.3 3 1\n",
+				"mode: set\ngithub.com/duongcongtoai/helper/internal/scheduler/service/service.go:10.2,12.3 3 0\n",
+				"mode: set\ngithub.com/duongcongtoai/helper/internal/scheduler/service/service.go:10.2,12.3 3 1\n",
 			},
-			want: "mode: set\ngithub.com/duongcongtoai/helper/scheduler/service/service.go:10.2,12.3 3 1\n",
+			want: "mode: set\ngithub.com/duongcongtoai/helper/internal/scheduler/service/service.go:10.2,12.3 3 1\n",
 		},
 		{
 			name:   "mode set takes the maximum so a covered block stays covered",

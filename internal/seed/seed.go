@@ -9,7 +9,7 @@ import (
 	"fmt"
 
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
-	"github.com/duongcongtoai/helper/scheduler/model"
+	"github.com/duongcongtoai/helper/internal/scheduler/model"
 	"github.com/google/uuid"
 )
 
@@ -49,10 +49,22 @@ var SeedBay1ID = uuid.MustParse("66666666-6666-6666-6666-666666666661")
 // SeedBay2ID is the secondary test service bay UUID.
 var SeedBay2ID = uuid.MustParse("66666666-6666-6666-6666-666666666662")
 
-// SeedData seeds the database with initial test entities idempotently.
+// SeedData seeds the database with initial test entities idempotently. It also
+// clears prior bookings for the seeded dealership, so repeated seeding and
+// repeated harness runs start from free slots instead of colliding with the
+// appointments a previous run left behind.
 func SeedData(ctx context.Context, provider dbprovider.Provider) error {
 	return provider.Transaction(ctx, func(txCtx context.Context) error {
 		db := provider.GetDB(txCtx)
+
+		// 0. Remove bookings from previous seeding or harness runs. The
+		// no_overlapping_resource_allocations exclusion constraint is partial
+		// (WHERE status = 'ACTIVE') on resource_allocations, and that table cascades
+		// from appointments, so deleting the appointment is sufficient and atomic.
+		// Without this, a second harness run collides with the slots the first one left.
+		if err := db.Where("dealership_id = ?", SeedDealershipID).Delete(&model.Appointment{}).Error; err != nil {
+			return fmt.Errorf("failed to delete existing appointments: %w", err)
+		}
 
 		// 1. Clean up existing seeded schedule rows to ensure idempotency
 		if err := db.Where("dealership_id = ?", SeedDealershipID).Delete(&model.DealershipOperatingHours{}).Error; err != nil {

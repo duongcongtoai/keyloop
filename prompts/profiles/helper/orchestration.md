@@ -1,7 +1,9 @@
 # helper Repository Profile — Orchestration
 
 This repository is a standalone personal Go helper module. It contains only the
-`log`, `metrics`, and `db` packages and must not import company-internal APIs.
+`log`, `metrics`, and `db` packages, plus domain packages that live under
+`internal/` and are therefore not importable outside the module, and must not
+import company-internal APIs.
 
 ## Layout
 
@@ -13,8 +15,9 @@ db/gorm/              GORM provider, transaction context, logger
 db/metrics/           sql.DB stats collector
 db/test/              integration-test database URL helper
 db/util/              enum mapper
-${domain}/model/      place to store model layer belonging to $domain
-${domain}/service/    place to store service layer logic belonging to $domain 
+internal/${domain}/model/     place to store model layer belonging to $domain
+internal/${domain}/service/   place to store service layer logic belonging to $domain
+internal/${domain}/           composition root: adapters and port assertions
 migrations/           place to store migrations file 
 ```
 

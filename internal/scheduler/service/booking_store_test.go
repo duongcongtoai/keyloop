@@ -9,7 +9,7 @@ import (
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
 	"github.com/duongcongtoai/helper/db/migrate"
 	dbtest "github.com/duongcongtoai/helper/db/test"
-	"github.com/duongcongtoai/helper/scheduler/model"
+	"github.com/duongcongtoai/helper/internal/scheduler/model"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"

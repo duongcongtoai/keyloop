@@ -1,7 +1,7 @@
 // Command covermerge merges legacy text coverage profiles into one profile.
 //
 // The repository produces two profiles in the same format: `make test` writes
-// make_test.out with `go test -coverprofile`, and the harness writes
+// cover-basic.out with `go test -coverprofile`, and the harness writes
 // cover-harness.out from the server it builds with `-cover` (the counters that
 // server collects in GOCOVERDIR are converted with `go tool covdata textfmt`).
 // Both name files by module import path, so their blocks line up without any

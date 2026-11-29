@@ -1,8 +1,8 @@
 package scheduler
 
 import (
-	"github.com/duongcongtoai/helper/scheduler/model"
-	"github.com/duongcongtoai/helper/scheduler/service"
+	"github.com/duongcongtoai/helper/internal/scheduler/model"
+	"github.com/duongcongtoai/helper/internal/scheduler/service"
 )
 
 // _ asserts that the GORM repository satisfies the service port; the wiring in

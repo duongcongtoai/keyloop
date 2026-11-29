@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/duongcongtoai/helper/scheduler/model"
-	"github.com/duongcongtoai/helper/scheduler/service"
+	"github.com/duongcongtoai/helper/internal/scheduler/model"
+	"github.com/duongcongtoai/helper/internal/scheduler/service"
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"

@@ -5,7 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/duongcongtoai/helper/scheduler/model"
+	"github.com/duongcongtoai/helper/internal/scheduler/model"
 )
 
 // AppointmentResources holds allocated resource IDs for an appointment. A

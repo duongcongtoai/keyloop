@@ -17,8 +17,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/duongcongtoai/helper/internal/scheduler/service"
 	"github.com/duongcongtoai/helper/internal/seed"
-	"github.com/duongcongtoai/helper/scheduler/service"
 )
 
 // Result is the outcome of one scenario.

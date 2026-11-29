@@ -17,23 +17,29 @@ export API_PORT
 STEPS ?= 1
 
 # The stack targets used to run through COMPOSE_STACK := $(COMPOSE) --profile
-# stack. The Compose profiles are gone, so the disabled up/down/logs recipes below
-# use plain $(COMPOSE). Add the variable back only if you re-add the profiles.
+# stack. The Compose profiles are gone, so the up/down/logs recipes below use plain
+# $(COMPOSE). Add the variable back only if you re-add the profiles.
 
-# Coverage profiles: make_test.out comes from `make test`, COVER_HARNESS from the
-# server the harness builds with `-cover`, COVER_COMBINED from merging the two.
+# Coverage profiles: $(COVER_BASIC_TEST) / cover-basic.out comes from `make test`,
+# COVER_HARNESS from the server the harness builds with `-cover`, and
+# COVER_COMBINED from merging the two.
 COVER_HARNESS ?= cover-harness.out
 COVER_COMBINED ?= cover-combined.out
 COVER_BASIC_TEST ?= cover-basic.out
 
-# Only the build/test chain is active. Every other target is preserved verbatim in
-# the "Temporarily disabled" block at the bottom of this file; to re-enable one,
-# uncomment its recipe and add its name back above.
+# Coverage scope: everything under internal/ (the domain plus its harness and
+# seed tooling). Override to compare scopes, e.g.
+#   make test COVERPKG=./internal/scheduler/...
+COVERPKG ?= ./internal/...
+
+# The build/test chain is active, plus the stack wrappers up and down. Every other
+# target is preserved verbatim in the "Temporarily disabled" block at the bottom of
+# this file; to re-enable one, uncomment its recipe and add its name back above.
 .PHONY: lint build test \
-	db-up db-down migrate-up seed harness cover help
+	db-up db-down migrate-up seed harness cover help up down
 # Disabled names are not merely commented out of .PHONY: each one is stubbed above
 # with a failing recipe, so remove its stub name too when you uncomment its recipe.
-#   all  db  db-reset  clean  test-db  server  openapi  up  down  logs
+#   all  db  db-reset  clean  test-db  server  openapi  logs
 #   migrate-down  migrate-status  migrate-version  migrate-new
 # `metrics` was deleted deliberately (the canary and gRPC helpers are gone); do
 # not restore it.
@@ -51,7 +57,7 @@ RUN ?= .
 
 test:
 	go clean -testcache
-	DATABASE_URL="$(DATABASE_URL)" go test -p 1 ./... -vet=off -run '$(RUN)' -v -coverpkg=./scheduler/... -coverprofile $(COVER_BASIC_TEST)
+	DATABASE_URL="$(DATABASE_URL)" go test -p 1 ./... -vet=off -run '$(RUN)' -coverpkg=$(COVERPKG) -coverprofile $(COVER_BASIC_TEST)
 
 # Start Postgres, wait for its healthcheck, then apply every pending migration.
 db-up:
@@ -75,13 +81,13 @@ seed: db-up  ## apply migrations and seed the development data
 harness: db-up seed  ## build, start, run the eight scenarios, and stop the server
 	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/harness
 
-# Coverage is measured twice and merged once: `make test` writes $(COVER_BASIC), the
+# Coverage is measured twice and merged once: `make test` writes $(COVER_BASIC_TEST), the
 # harness writes $(COVER_HARNESS) from the instrumented server it manages, and
 # cmd/covermerge folds the two text profiles into $(COVER_COMBINED).
 cover: db-up seed  ## run the tests and the harness, and merge their coverage
 	@$(MAKE) test
 	@DATABASE_URL="$(DATABASE_URL)" go run ./cmd/harness -coverprofile $(COVER_HARNESS)
-	@go run ./cmd/covermerge -o $(COVER_COMBINED) $(COVER_BASIC) $(COVER_HARNESS)
+	@go run ./cmd/covermerge -o $(COVER_COMBINED) $(COVER_BASIC_TEST) $(COVER_HARNESS)
 	@go tool cover -func=$(COVER_COMBINED) | tail -1
 
 openapi:  ## regenerate the OpenAPI document
@@ -93,6 +99,8 @@ help:
 	@echo "make test             run tests (RUN=<TestName> for one test)"
 	@echo "make db-up            start Postgres and apply migrations"
 	@echo "make db-down          stop Postgres, the API server, and Prometheus"
+	@echo "make up               build the image and start db, server, and prometheus"
+	@echo "make down             stop the server and prometheus containers"
 	@echo "make migrate-up       apply pending migrations"
 	@echo "make seed             apply migrations and seed the development data"
 	@echo "make harness          build, start, run the eight scenarios, and stop the server"
@@ -101,7 +109,7 @@ help:
 	@echo "make openapi          generate openapi doc"
 
 
-.PHONY: metrics openapi db all clean test-db db-reset server up down logs
+.PHONY: metrics openapi db all clean test-db db-reset server logs
 
 # --- Temporarily disabled: not needed for the build/test workflow -------------
 # Re-enable by uncommenting the target and its .PHONY entry.
@@ -153,29 +161,29 @@ help:
 # seed-container: up  ## seed the development data in a container one-shot
 #	$(COMPOSE) run --rm seed
 #
-# # Formerly stack-up / stack-down / stack-logs, which prefixed every command with
-# # COMPOSE_STACK := $(COMPOSE) --profile stack.
-# up:   ## build the server image and start db, server, and prometheus
-#	@$(MAKE) db-up
-#	$(COMPOSE) up -d --build --wait $(STACK_SERVICE) $(METRICS_SERVICE)
-#	@health=; last_error=; \
-#	for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do \
-#		targets=$$(curl -fsS "http://localhost:$(PROMETHEUS_PORT)/api/v1/targets" 2>/dev/null); \
-#		health=$$(printf '%s\n' "$$targets" | grep -o '"health":"[a-z]*"' | head -1 | cut -d'"' -f4); \
-#		last_error=$$(printf '%s\n' "$$targets" | grep -o '"lastError":"[^,]*' | head -1 | sed -e 's/^"lastError":"//' -e 's/"$$//' | tr -d '\\'); \
-#		if [ "$$health" = up ]; then break; fi; \
-#		case "$$last_error" in *404*) break ;; esac; \
-#		sleep 2; \
-#	done; \
-#	echo "prometheus target keyloop: $${health:-unreachable}"; \
-#	if [ "$$health" != up ]; then \
-#		echo "last error: $${last_error:-prometheus unreachable}"; \
-#		echo "not up: the server must expose GET /metrics (scheduler/metrics.go)"; \
-#		exit 1; \
-#	fi
-#
-# down: ## stop the server and prometheus containers, keep Postgres running
-#	$(COMPOSE) down $(STACK_SERVICE) $(METRICS_SERVICE)
+# Formerly stack-up / stack-down / stack-logs, which prefixed every command with
+# COMPOSE_STACK := $(COMPOSE) --profile stack.
+up:   ## build the server image and start db, server, and prometheus
+	@$(MAKE) db-up
+	$(COMPOSE) up -d --build --wait $(STACK_SERVICE) $(METRICS_SERVICE)
+	@health=; last_error=; \
+	for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do \
+		targets=$$(curl -fsS "http://localhost:$(PROMETHEUS_PORT)/api/v1/targets" 2>/dev/null); \
+		health=$$(printf '%s\n' "$$targets" | grep -o '"health":"[a-z]*"' | head -1 | cut -d'"' -f4); \
+		last_error=$$(printf '%s\n' "$$targets" | grep -o '"lastError":"[^,]*' | head -1 | sed -e 's/^"lastError":"//' -e 's/"$$//' | tr -d '\\'); \
+		if [ "$$health" = up ]; then break; fi; \
+		case "$$last_error" in *404*) break ;; esac; \
+		sleep 2; \
+	done; \
+	echo "prometheus target keyloop: $${health:-unreachable}"; \
+	if [ "$$health" != up ]; then \
+		echo "last error: $${last_error:-prometheus unreachable}"; \
+		echo "not up: the server must expose GET /metrics (internal/scheduler/metrics.go)"; \
+		exit 1; \
+	fi
+
+down: ## stop the server and prometheus containers, keep Postgres running
+	$(COMPOSE) down $(STACK_SERVICE) $(METRICS_SERVICE)
 #
 # logs: ## follow the server and prometheus logs
 #	$(COMPOSE) logs -f $(STACK_SERVICE) $(METRICS_SERVICE)

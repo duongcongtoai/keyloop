@@ -14,10 +14,10 @@ import (
 	dbcmd "github.com/duongcongtoai/helper/db/cmd"
 	dbprovider "github.com/duongcongtoai/helper/db/gorm"
 	"github.com/duongcongtoai/helper/db/migrate"
+	"github.com/duongcongtoai/helper/internal/scheduler"
+	"github.com/duongcongtoai/helper/internal/scheduler/model"
+	"github.com/duongcongtoai/helper/internal/scheduler/service"
 	"github.com/duongcongtoai/helper/log"
-	"github.com/duongcongtoai/helper/scheduler"
-	"github.com/duongcongtoai/helper/scheduler/model"
-	"github.com/duongcongtoai/helper/scheduler/service"
 	gormio "gorm.io/gorm"
 )
 

@@ -45,7 +45,7 @@ need to start a server or set `SERVER_URL` manually.
 `make harness` is the HTTP-level acceptance gate. Do not use ad-hoc `curl` or
 Python scripts as acceptance evidence. If the harness does not assert something
 that matters, report the missing assertion; it belongs in `cmd/harness` or
-`scheduler/handler_test.go`, not in a session transcript.
+`internal/scheduler/huma_test.go`, not in a session transcript.
 
 ## Reporting
 

@@ -6,16 +6,19 @@ Personal Go helper library with three reusable areas and one example service:
 - `metrics/` — Prometheus registration helpers and metric-name validation.
 - `db/` — GORM provider, connection-pool metrics, test helpers, and an enum
   mapper.
-- `scheduler/` — appointment-scheduling REST service built on the helpers
-  above.
+- `internal/scheduler/` — appointment-scheduling REST service built on the
+  helpers above.
+
+The domain lives under `internal/`, so it is not importable outside this module.
+`log`, `metrics`, and `db` remain the public helpers.
 
 ## Scheduler
 
-- `scheduler/model/` — entities, `ClockTime`, schedule rules, and the GORM
+- `internal/scheduler/model/` — entities, `ClockTime`, schedule rules, and the GORM
   repository; no json tags.
-- `scheduler/service/` — booking orchestration, request/response types, `Store`
-  port.
-- `scheduler/` — composition root: HTTP handler, `Store` port assertions.
+- `internal/scheduler/service/` — booking orchestration, request/response types,
+  `Store` port.
+- `internal/scheduler/` — composition root: HTTP handler, `Store` port assertions.
 - `internal/seed/` — the fixed seed identifiers and `SeedData`, used by `cmd/seed`,
   the harness, and the tests.
 
@@ -26,14 +29,8 @@ make harness     # start the server, run the 8-scenario client harness, stop the
 ```
 
 The build/test chain needs Docker only for Postgres. `make seed`, `make harness`, and
-`make cover` are host-side `go run` invocations; they neither build nor require the
-`keyloop/server` image. Run `make seed` once after `make db-up`; the API server never
-seeds on boot. `make harness` depends on `seed`, so the acceptance gate always starts
-from the seeded master data.
+`make cover` starts go program in host rather than relying on docker container.
 
-`make harness` starts Postgres if needed, applies migrations, seeds the development
-data, starts its own server on `127.0.0.1:18080`, runs the harness, and stops the
-server.
 
 ## Development
 
@@ -48,27 +45,16 @@ Tests run through `make test`; use `RUN=<TestName> make test` for a single test.
 database integration tests under `./db/...` read `TEST_DATABASE_URL`, so run them with
 `TEST_DATABASE_URL=<dsn> RUN=<TestName> make test`.
 
-### Disabled Makefile targets
-
-Only the build/test chain is active right now. Every other target is preserved
-verbatim, commented out, in the `Temporarily disabled` block at the end of the
-Makefile: uncomment a recipe and add its name back to `.PHONY` to re-enable it. No
-target text was deleted.
-
-Disabled: `all`, `db`, `db-reset`, `clean`, `test-db`, `server`, `openapi`, `up`,
-`down`, `logs` (the three were formerly `stack-up`, `stack-down`, and `stack-logs`),
-`migrate-down`, `migrate-status`, `migrate-version`, and `migrate-new`. `metrics` was
-deleted deliberately and is not in that block. Only `migrate-up` remains active.
-
-With `make server` disabled, run the API interactively with `go run ./cmd/server`
-after `make seed`, or with the Compose stack below. With `make openapi` disabled,
-regenerate the spec with `go run ./cmd/openapi -out openapi/openapi.json`.
 
 ### Containerized stack
 
 The Compose file no longer uses profiles, so `server` and `prometheus` are ordinary
-services. Drive them with `docker compose` directly while the Makefile wrappers stay
-commented out:
+services, and `make up` and `make down` are the runtime entry points: `make up` builds
+the image and starts db, server, and prometheus, and `make down` stops the two app
+containers and keeps Postgres. `make server` stays disabled, so run the API in
+containers with `make up`, or host-side with `go run ./cmd/server` after `make seed`.
+The `logs` and containerized-seed wrappers stay disabled, so drive those with `docker
+compose` directly:
 
 ```bash
 docker compose up -d --build server prometheus   # API on :8081, Prometheus on :9090
@@ -86,7 +72,7 @@ against `postgres://postgres:postgres@db:5432/keyloop`. The image builds both
 
 Without `GET /metrics` on the server the scrape fails with
 `server returned HTTP status 404 Not Found` even though every container reports
-healthy, so the disabled `up` target ends by polling the Prometheus targets API and
+healthy, so the `up` target ends by polling the Prometheus targets API and
 exiting non-zero when the `keyloop` job is not `up`.
 
 `make db-up` starts Postgres only. `make db-down` is project-wide and stops Postgres
@@ -105,7 +91,7 @@ patterns.
 make cover   # unit tests plus the HTTP scenarios, merged into one profile
 ```
 
-`make cover` runs `make test`, which writes `make_test.out` from the unit tests, and
+`make cover` runs `make test`, which writes `cover-basic.out` from the unit tests, and
 then runs the harness with `-coverprofile cover-harness.out`. In managed mode the
 harness builds the server with `-cover`, so the counters the server collects in
 `GOCOVERDIR` are converted with `go tool covdata textfmt` and that profile covers
@@ -119,8 +105,8 @@ go tool cover -func=cover-combined.out   # percentage per function
 go tool cover -html=cover-combined.out   # annotated source in a browser
 ```
 
-The file names are variables (`make cover COVER_HARNESS=... COVER_COMBINED=...`)
-and all three profiles are gitignored.
+The file names are variables (`make cover COVER_BASIC_TEST=... COVER_HARNESS=...
+COVER_COMBINED=...`) and all three profiles are gitignored.
 
 ## Migrations
 
@@ -237,9 +223,9 @@ BEFORE dispatching, e.g.:
 ```text
 Request: "add appointment cancellation"   (workflow: simple-orchestration)
 ├── Subtask 1: domain logic
-│   └── scheduler/service/booking.go → Cancel() → validate + Store call
+│   └── internal/scheduler/service/booking.go → Cancel() → validate + Store call
 ├── Subtask 2: HTTP surface
-│   └── scheduler/huma.go → POST /appointments/{id}/cancel → DTOs in service/
+│   └── internal/scheduler/huma.go → POST /appointments/{id}/cancel → DTOs in service/
 └── Verification: RUN=TestCancel make test → make harness (new scenario 9)
 ```
 
