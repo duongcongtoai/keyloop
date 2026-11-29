@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 	"github.com/duongcongtoai/keyloop/internal/scheduler/service"
+	"github.com/duongcongtoai/keyloop/tracing"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rs/zerolog"
 )
@@ -115,14 +116,16 @@ func mapError(err error) error {
 // place a domain error is recorded. It restores the log line the deleted
 // net/http handler emitted from handleError. operation is the Huma OperationID
 // of the failing route, so the log line identifies the endpoint while func
-// identifies the function. Huma's validation failures never reach a handler, so
+// identifies the function. ctx is the request context: tracing.WithTrace adds
+// trace_id and span_id to the line when the request carries a span, and leaves
+// them out when it does not. Huma's validation failures never reach a handler, so
 // they stay unlogged, exactly as before the migration.
-func fail(logger zerolog.Logger, operation string, err error) error {
-	logger.Error().
+func fail(ctx context.Context, logger zerolog.Logger, operation string, err error) error {
+	log := tracing.WithTrace(ctx, logger).With().
 		Str("func", "fail").
 		Str("operation", operation).
-		Err(err).
-		Msg("request failed")
+		Logger()
+	log.Error().Err(err).Msg("request failed")
 	return mapError(err)
 }
 
@@ -160,16 +163,26 @@ type healthBody struct {
 //
 // /metrics is registered directly on the mux as a plain net/http route, so it
 // never becomes a Huma operation and the generated OpenAPI document does not
-// advertise it. The in-flight gauge wraps the whole mux; the RED metrics wrap
-// only Huma operations and are installed before Register, because Huma reads
-// the middleware stack when an operation is registered.
+// advertise it. The server span wraps the in-flight gauge, which wraps the mux,
+// so one span covers the gauge, the RED metrics, and the handler. The RED
+// metrics and the span annotation wrap only Huma operations and are installed
+// before Register, because Huma reads the middleware stack when an operation is
+// registered.
+//
+// tracing.Setup must have run before NewMux is called. That is a deliberate
+// convention rather than a technical mandate: otelhttp holds the delegating
+// global propagator and resolves the tracer provider per request, so a mux built
+// earlier would still extract an inbound trace context once Setup runs. Keeping
+// the order fixed is what makes the rule checkable, that nothing in the process
+// builds a handler before the provider is installed.
 func NewMux(svc *service.Booking, logger zerolog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	api := humago.New(mux, NewConfig())
 	api.UseMiddleware(redMiddleware())
+	api.UseMiddleware(tracingMiddleware())
 	Register(api, svc, logger)
-	return inFlightMiddleware(mux)
+	return tracing.Middleware(inFlightMiddleware(mux))
 }
 
 // Register installs every scheduler operation on api: the health probe,
@@ -204,7 +217,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	}, func(ctx context.Context, in *createAppointmentInput) (*createAppointmentOutput, error) {
 		resp, err := svc.CreateAppointment(ctx, in.Body)
 		if err != nil {
-			return nil, fail(logger, "create-appointment", err)
+			return nil, fail(ctx, logger, "create-appointment", err)
 		}
 		return &createAppointmentOutput{Body: *resp}, nil
 	})
@@ -220,7 +233,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	}, func(ctx context.Context, in *appointmentIDInput) (*appointmentOutput, error) {
 		resp, err := svc.GetAppointment(ctx, in.ID)
 		if err != nil {
-			return nil, fail(logger, "get-appointment", err)
+			return nil, fail(ctx, logger, "get-appointment", err)
 		}
 		return &appointmentOutput{Body: *resp}, nil
 	})
@@ -236,11 +249,11 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	}, func(ctx context.Context, in *listAppointmentsInput) (*appointmentListOutput, error) {
 		filter, err := newAppointmentFilter(in)
 		if err != nil {
-			return nil, fail(logger, "list-appointments", err)
+			return nil, fail(ctx, logger, "list-appointments", err)
 		}
 		appointments, err := svc.ListAppointments(ctx, filter)
 		if err != nil {
-			return nil, fail(logger, "list-appointments", err)
+			return nil, fail(ctx, logger, "list-appointments", err)
 		}
 		return &appointmentListOutput{Body: appointments}, nil
 	})
@@ -251,7 +264,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	cancelAppointment := func(operation string) func(context.Context, *appointmentIDInput) (*cancelAppointmentOutput, error) {
 		return func(ctx context.Context, in *appointmentIDInput) (*cancelAppointmentOutput, error) {
 			if err := svc.CancelAppointment(ctx, in.ID); err != nil {
-				return nil, fail(logger, operation, err)
+				return nil, fail(ctx, logger, operation, err)
 			}
 			return &cancelAppointmentOutput{}, nil
 		}
@@ -292,7 +305,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 			StartTime:     in.StartTime,
 		})
 		if err != nil {
-			return nil, fail(logger, "check-availability", err)
+			return nil, fail(ctx, logger, "check-availability", err)
 		}
 		return &availabilityOutput{Body: *resp}, nil
 	})
@@ -308,7 +321,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	}, func(ctx context.Context, in *struct{}) (*dealershipListOutput, error) {
 		dealerships, err := svc.ListDealerships(ctx)
 		if err != nil {
-			return nil, fail(logger, "list-dealerships", err)
+			return nil, fail(ctx, logger, "list-dealerships", err)
 		}
 		return &dealershipListOutput{Body: dealerships}, nil
 	})
@@ -324,7 +337,7 @@ func Register(api huma.API, svc *service.Booking, logger zerolog.Logger) {
 	}, func(ctx context.Context, in *struct{}) (*serviceTypeListOutput, error) {
 		serviceTypes, err := svc.ListServiceTypes(ctx)
 		if err != nil {
-			return nil, fail(logger, "list-service-types", err)
+			return nil, fail(ctx, logger, "list-service-types", err)
 		}
 		return &serviceTypeListOutput{Body: serviceTypes}, nil
 	})

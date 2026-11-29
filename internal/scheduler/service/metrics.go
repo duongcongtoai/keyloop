@@ -131,6 +131,8 @@ func appointmentReason(err error) string {
 		return reasonNoEligibleBay
 	case errors.Is(err, model.ErrOutsideOperatingHours):
 		return reasonOutsideOperatingHours
+	case errors.Is(err, model.ErrOperatingHoursViolation):
+		return reasonOutsideOperatingHours
 	case errors.Is(err, model.ErrVehicleCustomerMismatch):
 		return reasonVehicleCustomerMismatch
 	default:

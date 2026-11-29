@@ -812,7 +812,7 @@ func TestHasCovmeta(t *testing.T) {
 }
 
 // TestServerEnv covers the environment a managed server inherits: the harness's own
-// values come first so the appended ones win, the three settings every run needs are
+// values come first so the appended ones win, the four settings every run needs are
 // always there, and GOCOVERDIR appears only for an instrumented binary.
 func TestServerEnv(t *testing.T) {
 	tests := []struct {
@@ -837,6 +837,7 @@ func TestServerEnv(t *testing.T) {
 				"DATABASE_URL=postgres://from/env",
 				"PORT=18080",
 				"LOG_LEVEL=info",
+				"OTEL_EXPORTER_OTLP_ENDPOINT=",
 			},
 			wantAbsent: []string{"GOCOVERDIR"},
 		},
@@ -849,6 +850,7 @@ func TestServerEnv(t *testing.T) {
 				"DATABASE_URL=postgres://from/flag",
 				"PORT=0",
 				"LOG_LEVEL=info",
+				"OTEL_EXPORTER_OTLP_ENDPOINT=",
 				"GOCOVERDIR=/tmp/keyloop-harness-x/" + coverDirName,
 			},
 		},
@@ -856,7 +858,13 @@ func TestServerEnv(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			base := []string{"PATH=/usr/bin/go", "DATABASE_URL=postgres://inherited"}
+			// The inherited OTLP endpoint stands for a developer's own collector:
+			// the harness must override it so the gate never exports to it.
+			base := []string{
+				"PATH=/usr/bin/go",
+				"DATABASE_URL=postgres://inherited",
+				"OTEL_EXPORTER_OTLP_ENDPOINT=http://inherited:4318",
+			}
 			env := serverEnv(base, tc.databaseURL, tc.port, tc.coverDir)
 
 			assert.Equal(t, "PATH=/usr/bin/go", env[0], "the inherited environment stays first")
@@ -870,13 +878,15 @@ func TestServerEnv(t *testing.T) {
 			}
 			// The override the comment in serverEnv promises: the harness's value is
 			// the last one for the key, and os/exec keeps the last value.
-			var seen []string
-			for _, entry := range env {
-				if strings.HasPrefix(entry, "DATABASE_URL=") {
-					seen = append(seen, entry)
+			for _, want := range []string{"DATABASE_URL=" + tc.databaseURL, "OTEL_EXPORTER_OTLP_ENDPOINT="} {
+				var seen []string
+				for _, entry := range env {
+					if strings.HasPrefix(entry, want) {
+						seen = append(seen, entry)
+					}
 				}
+				assert.Equal(t, want, seen[len(seen)-1], "%s must be overridden last", want)
 			}
-			assert.Equal(t, "DATABASE_URL="+tc.databaseURL, seen[len(seen)-1])
 		})
 	}
 }

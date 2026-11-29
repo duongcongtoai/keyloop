@@ -18,6 +18,7 @@ import (
 	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 	"github.com/duongcongtoai/keyloop/internal/scheduler/service"
 	logpkg "github.com/duongcongtoai/keyloop/log"
+	"github.com/duongcongtoai/keyloop/tracing"
 	"github.com/rs/zerolog"
 	gormio "gorm.io/gorm"
 )
@@ -50,6 +51,30 @@ func main() {
 	}
 
 	ctx := context.Background()
+
+	// Tracing is installed before the router is built. That order is a deliberate
+	// convention, not a technical mandate: otelhttp holds the delegating global
+	// propagator and resolves the tracer provider per request, so a mux built
+	// earlier would still extract an inbound trace context once Setup runs. The
+	// rule is kept because it is checkable at a glance, that nothing in this
+	// process builds a handler before the provider is installed. A failure here
+	// is logged and ignored on purpose: Setup has already left the process
+	// defaults in place, so the service runs untraced, which is a supported
+	// state. Tracing must never be a reason the service refuses to boot.
+	traceShutdown, err := tracing.Setup(ctx, logger)
+	if err != nil {
+		log.Error().Err(err).Msg("tracing setup failed, continuing without spans")
+	}
+
+	// Deferred here, at the point the provider is installed, so it also covers an
+	// early return added anywhere below. Defers run in reverse order, so this one
+	// still runs last: after server.Shutdown further down has drained the
+	// in-flight requests, which is the batch that must be complete.
+	//
+	// Coverage note: the log.Fatal calls below, and the one startServer makes on
+	// its goroutine, exit through os.Exit and so skip this flush. A startup
+	// failure never exports the spans it created, on purpose.
+	defer shutdownTracing(traceShutdown, logger)
 
 	log.Info().Str("dsn", redactDSN(databaseURL)).Msg("connecting to database")
 	// OpenAndInitializeDB applies the pool configuration and registers the
@@ -100,6 +125,28 @@ func main() {
 		log.Error().Err(err).Msg("graceful shutdown failed")
 	} else {
 		log.Info().Msg("HTTP server stopped gracefully")
+	}
+}
+
+// traceShutdownTimeout bounds how long the process waits for the last batch of
+// spans to leave. It is short by design: a collector that is unreachable during
+// shutdown must not hold the service open past the point where it has stopped
+// serving.
+const traceShutdownTimeout = 5 * time.Second
+
+// shutdownTracing flushes the spans the provider still holds and records a
+// failure at this layer, the one that stops: nothing below retries it and the
+// process is exiting.
+func shutdownTracing(shutdown func(context.Context) error, logger zerolog.Logger) {
+	// The logger arrives bare from main: this function owns the func field of its
+	// own events (docs/patterns.md §2).
+	log := logger.With().Str("func", "shutdownTracing").Logger()
+
+	ctx, cancel := context.WithTimeout(context.Background(), traceShutdownTimeout)
+	defer cancel()
+
+	if err := shutdown(ctx); err != nil {
+		log.Error().Err(err).Msg("tracing shutdown failed")
 	}
 }
 

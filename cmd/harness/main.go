@@ -486,10 +486,10 @@ type server struct {
 	done chan error
 }
 
-// startServer creates logPath, launches bin with DATABASE_URL, PORT and
-// LOG_LEVEL=info in its environment, and returns the running server. Both stdout
-// and stderr go to the log file. A non-empty coverDir also sets GOCOVERDIR, the
-// directory an instrumented binary flushes its coverage data to.
+// startServer creates logPath, launches bin with the environment serverEnv
+// builds, and returns the running server. Both stdout and stderr go to the log
+// file. A non-empty coverDir also sets GOCOVERDIR, the directory an
+// instrumented binary flushes its coverage data to.
 func startServer(ctx context.Context, bin, logPath, databaseURL string, port int, coverDir string) (*server, error) {
 	logFile, err := os.Create(logPath)
 	if err != nil {
@@ -532,11 +532,19 @@ func startServer(ctx context.Context, bin, logPath, databaseURL string, port int
 // appended after base, and os/exec keeps the last value for a key, so they win over
 // an inherited DATABASE_URL, PORT, or GOCOVERDIR. An empty coverDir leaves
 // GOCOVERDIR unset, which is what an uninstrumented binary expects.
+//
+// OTEL_EXPORTER_OTLP_ENDPOINT is pinned to the empty value so the gate stays
+// hermetic: a developer who exports it in their shell would otherwise run every
+// scenario against a server that exports spans to their own collector, and the
+// exporter's connect retries would perturb startup timings the scenarios do not
+// account for. Empty is what tracing.Setup treats as "no tracing", so the server
+// runs with the non-recording provider and never dials.
 func serverEnv(base []string, databaseURL string, port int, coverDir string) []string {
 	env := append(base,
 		"DATABASE_URL="+databaseURL,
 		"PORT="+strconv.Itoa(port),
 		"LOG_LEVEL=info",
+		"OTEL_EXPORTER_OTLP_ENDPOINT=",
 	)
 	if coverDir == "" {
 		return env

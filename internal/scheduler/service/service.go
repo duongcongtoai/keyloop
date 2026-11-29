@@ -7,8 +7,11 @@ import (
 	"time"
 
 	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
+	"github.com/duongcongtoai/keyloop/tracing"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Store defines the persistence and lookup operations required by the booking service.
@@ -67,27 +70,38 @@ func NewBooking(store Store, logger zerolog.Logger) *Booking {
 // decided availability, and a call that fails before deciding counts as
 // unavailable rather than being skipped.
 func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRequest) (resp *AvailabilityResponse, err error) {
+	ctx, span := tracer.Start(ctx, "Booking.CheckAvailability")
+	defer span.End()
+
 	defer func() {
 		available := err == nil && resp != nil && resp.Available
 		availabilityChecksTotal.WithLabelValues(boolLabel(available)).Inc()
 	}()
 
-	log := s.logger.With().
+	log := tracing.WithTrace(ctx, s.logger).With().
 		Str("func", "Booking.CheckAvailability").
 		Str("dealership_id", req.DealershipID.String()).
 		Str("service_type_id", req.ServiceTypeID.String()).
 		Time("start_time", req.StartTime).
 		Logger()
 
+	span.SetAttributes(
+		attribute.String("dealership_id", req.DealershipID.String()),
+		attribute.String("service_type_id", req.ServiceTypeID.String()),
+		attribute.String("start_time", req.StartTime.Format(time.RFC3339Nano)),
+	)
+
 	dealership, err := s.store.GetDealership(ctx, req.DealershipID)
 	if err != nil {
 		log.Debug().Err(err).Msg("get dealership failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
 	serviceType, err := s.store.GetServiceType(ctx, req.ServiceTypeID)
 	if err != nil {
 		log.Debug().Err(err).Msg("get service type failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
@@ -102,6 +116,7 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 	operatingHours, err := s.store.ListOperatingHours(ctx, req.DealershipID)
 	if err != nil {
 		log.Debug().Err(err).Msg("list operating hours failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
@@ -129,6 +144,7 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 	allocationSearchDuration.WithLabelValues(lookupTechnician).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
 		log.Debug().Err(err).Msg("find eligible technicians failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
@@ -137,6 +153,7 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 	allocationSearchDuration.WithLabelValues(lookupBay).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
 		log.Debug().Err(err).Msg("find eligible service bays failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
@@ -173,11 +190,14 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 // appointments_total records one increment per call, labelled with the result
 // and the classified failure reason.
 func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRequest) (resp *AppointmentResponse, err error) {
+	ctx, span := tracer.Start(ctx, "Booking.CreateAppointment")
+	defer span.End()
+
 	defer func() {
 		appointmentsTotal.WithLabelValues(resultLabel(err), appointmentReason(err)).Inc()
 	}()
 
-	log := s.logger.With().
+	log := tracing.WithTrace(ctx, s.logger).With().
 		Str("func", "Booking.CreateAppointment").
 		Str("dealership_id", req.DealershipID.String()).
 		Str("service_type_id", req.ServiceTypeID.String()).
@@ -185,21 +205,31 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 		Time("start_time", req.StartTime).
 		Logger()
 
+	span.SetAttributes(
+		attribute.String("dealership_id", req.DealershipID.String()),
+		attribute.String("service_type_id", req.ServiceTypeID.String()),
+		attribute.String("customer_id", req.CustomerID.String()),
+		attribute.String("start_time", req.StartTime.Format(time.RFC3339Nano)),
+	)
+
 	dealership, err := s.store.GetDealership(ctx, req.DealershipID)
 	if err != nil {
 		log.Debug().Err(err).Msg("get dealership failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
 	serviceType, err := s.store.GetServiceType(ctx, req.ServiceTypeID)
 	if err != nil {
 		log.Debug().Err(err).Msg("get service type failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
 	_, err = s.store.GetCustomer(ctx, req.CustomerID)
 	if err != nil {
 		log.Debug().Err(err).Msg("get customer failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
@@ -209,6 +239,7 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 			Str("vehicle_id", req.VehicleID.String()).
 			Err(err).
 			Msg("get vehicle failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
@@ -227,6 +258,7 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 	operatingHours, err := s.store.ListOperatingHours(ctx, req.DealershipID)
 	if err != nil {
 		log.Debug().Err(err).Msg("list operating hours failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
@@ -242,6 +274,7 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 	allocationSearchDuration.WithLabelValues(lookupTechnician).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
 		log.Debug().Err(err).Msg("find eligible technicians failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
@@ -250,6 +283,7 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 	allocationSearchDuration.WithLabelValues(lookupBay).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
 		log.Debug().Err(err).Msg("find eligible service bays failed")
+		recordFault(span, err)
 		return nil, err
 	}
 
@@ -287,6 +321,11 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 			attempt++
 			attemptAppt := appt
 			attemptAppt.ID = uuid.New()
+			span.AddEvent("attempt", trace.WithAttributes(
+				attribute.Int("keyloop.attempt", attempt),
+				attribute.String("technician_id", techID.String()),
+				attribute.String("service_bay_id", bayID.String()),
+			))
 			if err := s.store.CreateAppointment(ctx, attemptAppt, techID, bayID); err != nil {
 				if !errors.Is(err, model.ErrConflict) {
 					log.Debug().
@@ -295,8 +334,10 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 						Str("service_bay_id", bayID.String()).
 						Err(err).
 						Msg("create appointment failed")
+					recordFault(span, err)
 					return nil, err
 				}
+				span.AddEvent("conflict")
 				log.Debug().
 					Int("attempt", attempt).
 					Str("technician_id", techID.String()).
@@ -305,10 +346,18 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 				lastErr = err
 				continue
 			}
+			span.SetAttributes(
+				attribute.String("keyloop.outcome", outcomeSuccess),
+				attribute.Int("keyloop.attempts", attempt),
+			)
 			response := newAppointmentResponse(attemptAppt, techID, bayID)
 			return &response, nil
 		}
 	}
+	span.SetAttributes(
+		attribute.String("keyloop.outcome", outcomeConflict),
+		attribute.Int("keyloop.attempts", attempt),
+	)
 	return nil, fmt.Errorf("%w: every candidate resource pair conflicted: %v", model.ErrConflict, lastErr)
 }
 
@@ -339,7 +388,7 @@ func resourcesFromAllocations(apptID uuid.UUID, allocations []model.ResourceAllo
 
 // GetAppointment retrieves appointment details by ID.
 func (s *Booking) GetAppointment(ctx context.Context, id uuid.UUID) (*AppointmentResponse, error) {
-	log := s.logger.With().
+	log := tracing.WithTrace(ctx, s.logger).With().
 		Str("func", "Booking.GetAppointment").
 		Str("appointment_id", id.String()).
 		Logger()
@@ -362,7 +411,7 @@ func (s *Booking) GetAppointment(ctx context.Context, id uuid.UUID) (*Appointmen
 
 // ListAppointments lists appointments matching the filter with resource allocations.
 func (s *Booking) ListAppointments(ctx context.Context, filter model.AppointmentFilter) ([]AppointmentResponse, error) {
-	c := s.logger.With().Str("func", "Booking.ListAppointments")
+	c := tracing.WithTrace(ctx, s.logger).With().Str("func", "Booking.ListAppointments")
 	if filter.CustomerID != nil {
 		c = c.Str("customer_id", filter.CustomerID.String())
 	}
@@ -386,27 +435,36 @@ func (s *Booking) ListAppointments(ctx context.Context, filter model.Appointment
 // CancelAppointment cancels an appointment. The named result exists for the
 // deferred counter: cancellations_total records one increment per call.
 func (s *Booking) CancelAppointment(ctx context.Context, id uuid.UUID) (err error) {
+	ctx, span := tracer.Start(ctx, "Booking.CancelAppointment")
+	defer span.End()
+
 	defer func() {
 		cancellationsTotal.WithLabelValues(resultLabel(err)).Inc()
 	}()
 
-	log := s.logger.With().
+	log := tracing.WithTrace(ctx, s.logger).With().
 		Str("func", "Booking.CancelAppointment").
 		Str("appointment_id", id.String()).
 		Logger()
 
+	span.SetAttributes(attribute.String("appointment_id", id.String()))
+
 	_, _, err = s.store.GetAppointment(ctx, id)
 	if err != nil {
 		log.Debug().Err(err).Msg("get appointment failed")
+		recordFault(span, err)
 		return err
 	}
-	return s.store.CancelAppointment(ctx, id)
+
+	err = s.store.CancelAppointment(ctx, id)
+	recordFault(span, err)
+	return err
 }
 
 // ListDealerships lists available dealerships. The returned slice is always
 // non-nil so an empty result encodes as "[]" instead of "null".
 func (s *Booking) ListDealerships(ctx context.Context) ([]DealershipResponse, error) {
-	log := s.logger.With().
+	log := tracing.WithTrace(ctx, s.logger).With().
 		Str("func", "Booking.ListDealerships").
 		Logger()
 
@@ -426,7 +484,7 @@ func (s *Booking) ListDealerships(ctx context.Context) ([]DealershipResponse, er
 // ListServiceTypes lists available service types. The returned slice is
 // always non-nil so an empty result encodes as "[]" instead of "null".
 func (s *Booking) ListServiceTypes(ctx context.Context) ([]ServiceTypeResponse, error) {
-	log := s.logger.With().
+	log := tracing.WithTrace(ctx, s.logger).With().
 		Str("func", "Booking.ListServiceTypes").
 		Logger()
 
