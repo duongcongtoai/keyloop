@@ -313,18 +313,18 @@ The complete DDL lives in the Goose migration files under `migrations/`, where e
 | `dealerships` | Physical service location; carries its IANA timezone, such as `Europe/Berlin`. |
 | `dealership_operating_hours` | When the dealership operates, as recurring weekday intervals; multiple intervals per weekday are supported. |
 | `resources` | Common identity for anything schedulable, `TECHNICIAN` or `SERVICE_BAY`, so scheduling and allocation work on one identity. |
+| `resource_unavailability` | Temporary blocked intervals for a resource, such as leave, training, or maintenance. |
+| `resource_allocations` | Exclusive reservation of one resource for one appointment over a `TSTZRANGE`; protected by the exclusion constraint in section 6. |
 | `technicians` | Technician detail on top of its resource row. |
 | `technician_qualifications` | Which service types a technician may perform, with optional expiry; eligibility, not availability. |
 | `technician_work_schedule` | Recurring weekday working hours of a technician; multiple shifts per day are supported. |
 | `service_bays` | Physical workspace detail on top of its resource row. |
 | `service_bay_service_types` | Which service types a bay supports. |
 | `service_bay_work_schedule` | Recurring weekday operating hours of a bay, independent of dealership operating hours. |
-| `resource_unavailability` | Temporary blocked intervals for a resource, such as leave, training, or maintenance. |
 | `service_types` | The service catalogue; fixed duration in minutes per service type. |
 | `customers` | Person requesting service. |
 | `vehicles` | Customer's vehicle. |
 | `appointments` | The confirmed booking: customer, vehicle, dealership, service type, interval, and a snapshot of the agreed duration. |
-| `resource_allocations` | Exclusive reservation of one resource for one appointment over a `TSTZRANGE`; protected by the exclusion constraint in section 6. |
 
 ## 5.3 Schema Notes
 
