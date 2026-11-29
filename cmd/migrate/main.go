@@ -12,6 +12,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/duongcongtoai/keyloop/db/migrate"
+	"github.com/duongcongtoai/keyloop/log"
 )
 
 // main runs the requested Goose command against the database named by -dsn, or by
@@ -23,6 +24,14 @@ func main() {
 	steps := flag.Int("steps", 1, "number of migrations to roll back")
 	timeout := flag.Duration("timeout", 60*time.Second, "operation timeout")
 	flag.Parse()
+
+	// LOG_LEVEL decides the verbosity of the migration failures the db/migrate
+	// helpers log as they catch them; an unset value means info, as in cmd/server.
+	logLevel := os.Getenv("LOG_LEVEL")
+	if logLevel == "" {
+		logLevel = "info"
+	}
+	logger := log.NewLogger(logLevel)
 
 	// dsnSet records whether -dsn appeared at all: flag.Visit reports only the flags
 	// the operator set, and the flag's own default is $DATABASE_URL, so an empty
@@ -60,13 +69,13 @@ func main() {
 
 	switch *command {
 	case "up":
-		err = migrate.Up(ctx, db)
+		err = migrate.Up(ctx, db, logger)
 	case "down":
-		err = migrate.Down(ctx, db, *steps)
+		err = migrate.Down(ctx, db, *steps, logger)
 	case "status":
-		err = migrate.Status(ctx, db)
+		err = migrate.Status(ctx, db, logger)
 	case "version":
-		err = migrate.Version(ctx, db)
+		err = migrate.Version(ctx, db, logger)
 	default:
 		fail("unknown command %q: use up, down, status, or version", *command)
 	}

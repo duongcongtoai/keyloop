@@ -46,10 +46,10 @@ func openTestStore(t *testing.T) (*model.GormStore, dbprovider.Provider) {
 	sqlDB, err := gormDB.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	require.NoError(t, migrate.Up(context.Background(), sqlDB))
+	require.NoError(t, migrate.Up(context.Background(), sqlDB, zerolog.Nop()))
 
 	provider := dbprovider.New(gormDB)
-	return model.NewGormStore(&provider), &provider
+	return model.NewGormStore(&provider, zerolog.Nop()), &provider
 }
 
 // bookingStoreZone loads Europe/Berlin, the timezone of every dealership these
@@ -268,7 +268,7 @@ func TestBookingCreateAppointmentPersistsAllocations(t *testing.T) {
 		deleteWhere(t, db, &model.Dealership{}, "id = ?", dealershipID)
 	})
 
-	resp, err := NewBooking(store).CreateAppointment(ctx, CreateAppointmentRequest{
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(ctx, CreateAppointmentRequest{
 		CustomerID:    customerID,
 		VehicleID:     vehicleID,
 		DealershipID:  dealershipID,
@@ -364,7 +364,7 @@ func TestBookingCreateAppointmentNoEligibleTechnician(t *testing.T) {
 	require.NoError(t, provider.GetDB(ctx).Model(&model.Appointment{}).
 		Where("dealership_id = ?", dealershipID).Count(&before).Error)
 
-	resp, err := NewBooking(store).CreateAppointment(ctx, CreateAppointmentRequest{
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(ctx, CreateAppointmentRequest{
 		CustomerID:    customerID,
 		VehicleID:     vehicleID,
 		DealershipID:  dealershipID,
@@ -422,7 +422,7 @@ func TestBookingCreateAppointmentNoEligibleBay(t *testing.T) {
 		deleteWhere(t, db, &model.Dealership{}, "id = ?", dealershipID)
 	})
 
-	resp, err := NewBooking(store).CreateAppointment(ctx, CreateAppointmentRequest{
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(ctx, CreateAppointmentRequest{
 		CustomerID:    customerID,
 		VehicleID:     vehicleID,
 		DealershipID:  dealershipID,
@@ -487,7 +487,7 @@ func TestBookingCreateAppointmentAfterClosingTime(t *testing.T) {
 		deleteWhere(t, db, &model.Dealership{}, "id = ?", dealershipID)
 	})
 
-	resp, err := NewBooking(store).CreateAppointment(ctx, CreateAppointmentRequest{
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(ctx, CreateAppointmentRequest{
 		CustomerID:    customerID,
 		VehicleID:     vehicleID,
 		DealershipID:  dealershipID,
@@ -564,7 +564,7 @@ func TestBookingCreateAppointmentResourceUnavailable(t *testing.T) {
 		deleteWhere(t, db, &model.Dealership{}, "id = ?", dealershipID)
 	})
 
-	resp, err := NewBooking(store).CreateAppointment(ctx, CreateAppointmentRequest{
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(ctx, CreateAppointmentRequest{
 		CustomerID:    customerID,
 		VehicleID:     vehicleID,
 		DealershipID:  dealershipID,
@@ -639,7 +639,7 @@ func TestBookingCreateAppointmentResourcesAlreadyBooked(t *testing.T) {
 		deleteWhere(t, db, &model.Dealership{}, "id = ?", dealershipID)
 	})
 
-	resp, err := NewBooking(store).CreateAppointment(ctx, CreateAppointmentRequest{
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(ctx, CreateAppointmentRequest{
 		CustomerID:    customerID,
 		VehicleID:     vehicleID,
 		DealershipID:  dealershipID,
@@ -719,7 +719,7 @@ func TestBookingCreateAppointmentUsesTheFreeTechnician(t *testing.T) {
 		deleteWhere(t, db, &model.Dealership{}, "id = ?", dealershipID)
 	})
 
-	resp, err := NewBooking(store).CreateAppointment(ctx, CreateAppointmentRequest{
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(ctx, CreateAppointmentRequest{
 		CustomerID:    customerID,
 		VehicleID:     vehicleID,
 		DealershipID:  dealershipID,
@@ -799,7 +799,7 @@ func TestBookingCancelAppointmentReleasesResources(t *testing.T) {
 		deleteWhere(t, db, &model.Dealership{}, "id = ?", dealershipID)
 	})
 
-	svc := NewBooking(store)
+	svc := NewBooking(store, zerolog.Nop())
 	req := CreateAppointmentRequest{
 		CustomerID:    customerID,
 		VehicleID:     vehicleID,

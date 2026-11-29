@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -259,7 +260,7 @@ func TestCreateAppointmentMetrics(t *testing.T) {
 				tc.prepare(f, store)
 			}
 
-			_, err := NewBooking(store).CreateAppointment(context.Background(), f.createRequest())
+			_, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), f.createRequest())
 			if tc.wantResult == metrics.ResultSuccess {
 				require.NoError(t, err)
 			} else {
@@ -349,7 +350,7 @@ func TestCheckAvailabilityMetrics(t *testing.T) {
 				tc.prepare(f, store)
 			}
 
-			_, err := NewBooking(store).CheckAvailability(context.Background(), f.checkRequest())
+			_, err := NewBooking(store, zerolog.Nop()).CheckAvailability(context.Background(), f.checkRequest())
 			if tc.wantErr {
 				require.Error(t, err)
 			} else {
@@ -411,7 +412,7 @@ func TestCancelAppointmentMetrics(t *testing.T) {
 				tc.prepare(store)
 			}
 
-			err := NewBooking(store).CancelAppointment(context.Background(), uuid.New())
+			err := NewBooking(store, zerolog.Nop()).CancelAppointment(context.Background(), uuid.New())
 
 			assertSamples(t, cancellationsTotal, cancellationsFamily,
 				fmt.Sprintf("%s{result=%q} 1", cancellationsFamily, tc.wantResult))

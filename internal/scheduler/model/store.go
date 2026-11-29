@@ -9,6 +9,7 @@ import (
 	dbprovider "github.com/duongcongtoai/keyloop/db/gorm"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/rs/zerolog"
 	"gorm.io/gorm"
 )
 
@@ -19,11 +20,16 @@ type GormStore struct {
 	// provider resolves the session for each call, so a store used inside a
 	// transaction follows the transaction carried by the context.
 	provider dbprovider.Provider
+	// logger records every query error with the identifiers of the call, so a
+	// failure is visible before it is wrapped and returned.
+	logger zerolog.Logger
 }
 
-// NewGormStore creates a new GormStore instance.
-func NewGormStore(provider dbprovider.Provider) *GormStore {
-	return &GormStore{provider: provider}
+// NewGormStore creates a new GormStore instance. The logger receives one
+// Debug event for every query error, tagged with the method and the
+// identifiers of the failed call.
+func NewGormStore(provider dbprovider.Provider, logger zerolog.Logger) *GormStore {
+	return &GormStore{provider: provider, logger: logger}
 }
 
 // db returns the transactional or base database session.
@@ -33,12 +39,17 @@ func (s *GormStore) db(ctx context.Context) *gorm.DB {
 
 // GetDealership retrieves dealership details by ID.
 func (s *GormStore) GetDealership(ctx context.Context, id uuid.UUID) (*Dealership, error) {
+	log := s.logger.With().
+		Str("func", "GormStore.GetDealership").
+		Str("dealership_id", id.String()).
+		Logger()
 	var dealership Dealership
 	err := s.db(ctx).First(&dealership, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("dealership %s: %w", id, ErrNotFound)
 		}
+		log.Debug().Err(err).Msg("get dealership failed")
 		return nil, fmt.Errorf("failed to get dealership: %w", err)
 	}
 	return &dealership, nil
@@ -46,12 +57,17 @@ func (s *GormStore) GetDealership(ctx context.Context, id uuid.UUID) (*Dealershi
 
 // GetServiceType retrieves service type details by ID.
 func (s *GormStore) GetServiceType(ctx context.Context, id uuid.UUID) (*ServiceType, error) {
+	log := s.logger.With().
+		Str("func", "GormStore.GetServiceType").
+		Str("service_type_id", id.String()).
+		Logger()
 	var serviceType ServiceType
 	err := s.db(ctx).First(&serviceType, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("service type %s: %w", id, ErrNotFound)
 		}
+		log.Debug().Err(err).Msg("get service type failed")
 		return nil, fmt.Errorf("failed to get service type: %w", err)
 	}
 	return &serviceType, nil
@@ -59,12 +75,17 @@ func (s *GormStore) GetServiceType(ctx context.Context, id uuid.UUID) (*ServiceT
 
 // GetCustomer retrieves customer details by ID.
 func (s *GormStore) GetCustomer(ctx context.Context, id uuid.UUID) (*Customer, error) {
+	log := s.logger.With().
+		Str("func", "GormStore.GetCustomer").
+		Str("customer_id", id.String()).
+		Logger()
 	var customer Customer
 	err := s.db(ctx).First(&customer, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("customer %s: %w", id, ErrNotFound)
 		}
+		log.Debug().Err(err).Msg("get customer failed")
 		return nil, fmt.Errorf("failed to get customer: %w", err)
 	}
 	return &customer, nil
@@ -72,12 +93,17 @@ func (s *GormStore) GetCustomer(ctx context.Context, id uuid.UUID) (*Customer, e
 
 // GetVehicle retrieves vehicle details by ID.
 func (s *GormStore) GetVehicle(ctx context.Context, id uuid.UUID) (*Vehicle, error) {
+	log := s.logger.With().
+		Str("func", "GormStore.GetVehicle").
+		Str("vehicle_id", id.String()).
+		Logger()
 	var vehicle Vehicle
 	err := s.db(ctx).First(&vehicle, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("vehicle %s: %w", id, ErrNotFound)
 		}
+		log.Debug().Err(err).Msg("get vehicle failed")
 		return nil, fmt.Errorf("failed to get vehicle: %w", err)
 	}
 	return &vehicle, nil
@@ -85,9 +111,14 @@ func (s *GormStore) GetVehicle(ctx context.Context, id uuid.UUID) (*Vehicle, err
 
 // ListOperatingHours lists operating hours for a dealership.
 func (s *GormStore) ListOperatingHours(ctx context.Context, dealershipID uuid.UUID) ([]DealershipOperatingHours, error) {
+	log := s.logger.With().
+		Str("func", "GormStore.ListOperatingHours").
+		Str("dealership_id", dealershipID.String()).
+		Logger()
 	var hours []DealershipOperatingHours
 	err := s.db(ctx).Where("dealership_id = ?", dealershipID).Find(&hours).Error
 	if err != nil {
+		log.Debug().Err(err).Msg("list operating hours failed")
 		return nil, fmt.Errorf("failed to list operating hours: %w", err)
 	}
 	return hours, nil
@@ -95,9 +126,13 @@ func (s *GormStore) ListOperatingHours(ctx context.Context, dealershipID uuid.UU
 
 // ListDealerships lists available dealerships.
 func (s *GormStore) ListDealerships(ctx context.Context) ([]Dealership, error) {
+	log := s.logger.With().
+		Str("func", "GormStore.ListDealerships").
+		Logger()
 	var dealerships []Dealership
 	err := s.db(ctx).Find(&dealerships).Error
 	if err != nil {
+		log.Debug().Err(err).Msg("list dealerships failed")
 		return nil, fmt.Errorf("failed to list dealerships: %w", err)
 	}
 	return dealerships, nil
@@ -105,9 +140,13 @@ func (s *GormStore) ListDealerships(ctx context.Context) ([]Dealership, error) {
 
 // ListServiceTypes lists available service types.
 func (s *GormStore) ListServiceTypes(ctx context.Context) ([]ServiceType, error) {
+	log := s.logger.With().
+		Str("func", "GormStore.ListServiceTypes").
+		Logger()
 	var serviceTypes []ServiceType
 	err := s.db(ctx).Find(&serviceTypes).Error
 	if err != nil {
+		log.Debug().Err(err).Msg("list service types failed")
 		return nil, fmt.Errorf("failed to list service types: %w", err)
 	}
 	return serviceTypes, nil
@@ -115,12 +154,17 @@ func (s *GormStore) ListServiceTypes(ctx context.Context) ([]ServiceType, error)
 
 // GetAppointment retrieves an appointment and its resource allocations by ID.
 func (s *GormStore) GetAppointment(ctx context.Context, id uuid.UUID) (*Appointment, []ResourceAllocation, error) {
+	log := s.logger.With().
+		Str("func", "GormStore.GetAppointment").
+		Str("appointment_id", id.String()).
+		Logger()
 	var appt Appointment
 	err := s.db(ctx).First(&appt, "id = ?", id).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, fmt.Errorf("appointment %s: %w", id, ErrNotFound)
 		}
+		log.Debug().Err(err).Msg("get appointment failed")
 		return nil, nil, fmt.Errorf("failed to get appointment: %w", err)
 	}
 
@@ -131,6 +175,7 @@ func (s *GormStore) GetAppointment(ctx context.Context, id uuid.UUID) (*Appointm
 		Where("resource_allocations.appointment_id = ?", id).
 		Scan(&allocations).Error
 	if err != nil {
+		log.Debug().Err(err).Msg("get resource allocations failed")
 		return nil, nil, fmt.Errorf("failed to get resource allocations: %w", err)
 	}
 
@@ -139,6 +184,18 @@ func (s *GormStore) GetAppointment(ctx context.Context, id uuid.UUID) (*Appointm
 
 // ListAppointmentsWithAllocations lists appointments and their resource allocations based on filter criteria.
 func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter AppointmentFilter) ([]Appointment, []ResourceAllocation, error) {
+	logCtx := s.logger.With().Str("func", "GormStore.ListAppointmentsWithAllocations")
+	if filter.CustomerID != nil {
+		logCtx = logCtx.Str("customer_id", filter.CustomerID.String())
+	}
+	if filter.DealershipID != nil {
+		logCtx = logCtx.Str("dealership_id", filter.DealershipID.String())
+	}
+	if filter.Status != "" {
+		logCtx = logCtx.Str("status", filter.Status)
+	}
+	log := logCtx.Logger()
+
 	query := s.db(ctx).Model(&Appointment{})
 	if filter.CustomerID != nil {
 		query = query.Where("customer_id = ?", *filter.CustomerID)
@@ -153,6 +210,7 @@ func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter 
 	var appointments []Appointment
 	err := query.Find(&appointments).Error
 	if err != nil {
+		log.Debug().Err(err).Msg("list appointments failed")
 		return nil, nil, fmt.Errorf("failed to list appointments: %w", err)
 	}
 
@@ -172,6 +230,7 @@ func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter 
 		Where("resource_allocations.appointment_id IN ?", apptIDs).
 		Scan(&allocations).Error
 	if err != nil {
+		log.Debug().Err(err).Msg("list resource allocations failed")
 		return nil, nil, fmt.Errorf("failed to list resource allocations: %w", err)
 	}
 
@@ -182,6 +241,10 @@ func (s *GormStore) ListAppointmentsWithAllocations(ctx context.Context, filter 
 // transaction. It is idempotent: cancelling an already-cancelled appointment
 // succeeds, so only an unknown id reports ErrNotFound.
 func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
+	log := s.logger.With().
+		Str("func", "GormStore.CancelAppointment").
+		Str("appointment_id", id.String()).
+		Logger()
 	return s.provider.Transaction(ctx, func(txCtx context.Context) error {
 		db := s.db(txCtx)
 
@@ -190,6 +253,7 @@ func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 		// reports one affected row and stays distinguishable from an unknown id.
 		result := db.Model(&Appointment{}).Where("id = ?", id).Update("status", "CANCELLED")
 		if result.Error != nil {
+			log.Debug().Err(result.Error).Msg("cancel appointment failed")
 			return fmt.Errorf("failed to cancel appointment: %w", result.Error)
 		}
 		if result.RowsAffected == 0 {
@@ -198,6 +262,7 @@ func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 
 		err := db.Model(&ResourceAllocation{}).Where("appointment_id = ?", id).Update("status", "CANCELLED").Error
 		if err != nil {
+			log.Debug().Err(err).Msg("cancel resource allocations failed")
 			return fmt.Errorf("failed to cancel resource allocations: %w", err)
 		}
 
@@ -212,6 +277,13 @@ func (s *GormStore) CancelAppointment(ctx context.Context, id uuid.UUID) error {
 // The unavailability window is half-open against the absolute window bounds: a
 // record ending exactly at w.Start or starting exactly at w.End does not block.
 func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error) {
+	log := s.logger.With().
+		Str("func", "GormStore.FindEligibleTechnicians").
+		Str("dealership_id", dealershipID.String()).
+		Str("service_type_id", serviceTypeID.String()).
+		Time("window_start", w.Start).
+		Time("window_end", w.End).
+		Logger()
 	query := `
 		SELECT DISTINCT t.resource_id
 		FROM technicians t
@@ -256,6 +328,7 @@ func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, s
 	).Scan(&techIDs).Error
 
 	if err != nil {
+		log.Debug().Err(err).Msg("find eligible technicians failed")
 		return nil, fmt.Errorf("failed to find eligible technicians: %w", err)
 	}
 
@@ -269,6 +342,13 @@ func (s *GormStore) FindEligibleTechnicians(ctx context.Context, dealershipID, s
 // unavailability window is half-open against the absolute window bounds: a
 // record ending exactly at w.Start or starting exactly at w.End does not block.
 func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, serviceTypeID uuid.UUID, w ScheduleWindow) ([]uuid.UUID, error) {
+	log := s.logger.With().
+		Str("func", "GormStore.FindEligibleServiceBays").
+		Str("dealership_id", dealershipID.String()).
+		Str("service_type_id", serviceTypeID.String()).
+		Time("window_start", w.Start).
+		Time("window_end", w.End).
+		Logger()
 	query := `
 		SELECT DISTINCT sb.resource_id
 		FROM service_bays sb
@@ -311,6 +391,7 @@ func (s *GormStore) FindEligibleServiceBays(ctx context.Context, dealershipID, s
 	).Scan(&bayIDs).Error
 
 	if err != nil {
+		log.Debug().Err(err).Msg("find eligible service bays failed")
 		return nil, fmt.Errorf("failed to find eligible service bays: %w", err)
 	}
 
@@ -334,11 +415,16 @@ const exclusionViolationSQLSTATE = "23P01"
 // business outcome, so it is mapped to ErrConflict and every caller sees a
 // 409 instead of a 500. Any other database error keeps its raw cause.
 func (s *GormStore) CreateAppointment(ctx context.Context, appt Appointment, techID, bayID uuid.UUID) error {
+	log := s.logger.With().
+		Str("func", "GormStore.CreateAppointment").
+		Str("appointment_id", appt.ID.String()).
+		Logger()
 	timeRange := fmt.Sprintf("[%s,%s)", appt.StartTime.UTC().Format(time.RFC3339Nano), appt.EndTime.UTC().Format(time.RFC3339Nano))
 	return s.provider.Transaction(ctx, func(txCtx context.Context) error {
 		db := s.db(txCtx)
 
 		if err := db.Create(&appt).Error; err != nil {
+			log.Debug().Err(err).Msg("create appointment failed")
 			return fmt.Errorf("failed to create appointment record: %w", err)
 		}
 
@@ -354,6 +440,7 @@ func (s *GormStore) CreateAppointment(ctx context.Context, appt Appointment, tec
 			if errors.As(err, &pgErr) && pgErr.Code == exclusionViolationSQLSTATE {
 				return fmt.Errorf("resource allocation conflict: %w", ErrConflict)
 			}
+			log.Debug().Str("technician_id", techID.String()).Err(err).Msg("allocate technician failed")
 			return fmt.Errorf("failed to allocate technician resource: %w", err)
 		}
 
@@ -369,6 +456,7 @@ func (s *GormStore) CreateAppointment(ctx context.Context, appt Appointment, tec
 			if errors.As(err, &pgErr) && pgErr.Code == exclusionViolationSQLSTATE {
 				return fmt.Errorf("resource allocation conflict: %w", ErrConflict)
 			}
+			log.Debug().Str("service_bay_id", bayID.String()).Err(err).Msg("allocate service bay failed")
 			return fmt.Errorf("failed to allocate service bay resource: %w", err)
 		}
 

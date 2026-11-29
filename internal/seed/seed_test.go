@@ -46,7 +46,7 @@ func openSeedTestDB(t *testing.T) (dbprovider.Provider, *gormio.DB) {
 	sqlDB, err := gormDB.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	require.NoError(t, migrate.Up(context.Background(), sqlDB))
+	require.NoError(t, migrate.Up(context.Background(), sqlDB, zerolog.Nop()))
 
 	provider := dbprovider.New(gormDB)
 	return &provider, gormDB
@@ -205,8 +205,8 @@ func TestSeedDataClearsPriorBookings(t *testing.T) {
 		{
 			name: "seeding twice succeeds and keeps one copy of the master data",
 			run: func(t *testing.T) {
-				require.NoError(t, SeedData(ctx, provider), "first seeding")
-				require.NoError(t, SeedData(ctx, provider), "second seeding must not fail")
+				require.NoError(t, SeedData(ctx, provider, zerolog.Nop()), "first seeding")
+				require.NoError(t, SeedData(ctx, provider, zerolog.Nop()), "second seeding must not fail")
 
 				var technicians int64
 				require.NoError(t, db.Model(&model.Technician{}).
@@ -218,7 +218,7 @@ func TestSeedDataClearsPriorBookings(t *testing.T) {
 		{
 			name: "a booking made after seeding is removed by the next seeding",
 			run: func(t *testing.T) {
-				require.NoError(t, SeedData(ctx, provider))
+				require.NoError(t, SeedData(ctx, provider, zerolog.Nop()))
 
 				slot := newSeedSlot(SeedTech1ID, start)
 				t.Cleanup(func() { unbook(t, provider, slot) })
@@ -228,7 +228,7 @@ func TestSeedDataClearsPriorBookings(t *testing.T) {
 				require.Equal(t, int64(1), countDealershipAppointments(t, db))
 				require.Equal(t, int64(1), countActiveAllocations(t, db, []uuid.UUID{slot.resourceID}))
 
-				require.NoError(t, SeedData(ctx, provider), "seeding over an existing booking")
+				require.NoError(t, SeedData(ctx, provider, zerolog.Nop()), "seeding over an existing booking")
 
 				assert.Zero(t, countDealershipAppointments(t, db),
 					"seeding must clear the seeded dealership's bookings from previous runs")
@@ -241,13 +241,13 @@ func TestSeedDataClearsPriorBookings(t *testing.T) {
 		{
 			name: "a slot occupied before seeding is free to allocate again after it",
 			run: func(t *testing.T) {
-				require.NoError(t, SeedData(ctx, provider))
+				require.NoError(t, SeedData(ctx, provider, zerolog.Nop()))
 
 				held := newSeedSlot(SeedBay1ID, start)
 				t.Cleanup(func() { unbook(t, provider, held) })
 				book(t, provider, held)
 
-				require.NoError(t, SeedData(ctx, provider), "seeding over an existing booking")
+				require.NoError(t, SeedData(ctx, provider, zerolog.Nop()), "seeding over an existing booking")
 
 				// The exact same resource over the exact same hour, under a different
 				// appointment. With the old booking still present this insert is

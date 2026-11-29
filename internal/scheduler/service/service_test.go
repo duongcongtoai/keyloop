@@ -7,6 +7,7 @@ import (
 
 	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -243,7 +244,7 @@ func TestServicePassesLocalValuesToStore(t *testing.T) {
 		},
 	}
 
-	svc := NewBooking(fake)
+	svc := NewBooking(fake, zerolog.Nop())
 
 	// Tuesday Dec 15 2026 08:30:00 Berlin time
 	start := time.Date(2026, 12, 15, 8, 30, 0, 0, loc)

@@ -3,6 +3,7 @@ package gorm
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/duongcongtoai/keyloop/db/cmd"
 	"github.com/duongcongtoai/keyloop/db/metrics"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/rs/zerolog"
 	"gorm.io/driver/postgres"
 	gormio "gorm.io/gorm"
 )
@@ -93,7 +95,11 @@ func (p *GormDB) Transaction(ctx context.Context, handler func(context.Context) 
 // At least a read-write DSN must be provided.
 // If a read-only DSN is also provided, that will be opened as read-only database connection.
 // If it is not desired to use a seperate read-only connection, pass an empty string to roDsn.
-func OpenAndInitializeDB(ctx context.Context, rwDsn, roDsn string, gormConfig *gormio.Config, cfg *cmd.Config) (GormDB, error) {
+// logger is the shared zerolog logger every caught failure is reported through; the
+// DSNs are never part of an event.
+func OpenAndInitializeDB(ctx context.Context, rwDsn, roDsn string, gormConfig *gormio.Config, cfg *cmd.Config, logger zerolog.Logger) (GormDB, error) {
+	log := logger.With().Str("func", "OpenAndInitializeDB").Logger()
+
 	rwDsn = strings.TrimSpace(rwDsn)
 	roDsn = strings.TrimSpace(roDsn)
 
@@ -103,14 +109,16 @@ func OpenAndInitializeDB(ctx context.Context, rwDsn, roDsn string, gormConfig *g
 	}
 
 	// Open gorm read-write database with retry
-	rwDB, err := OpenDatabaseWithRetry(ctx, rwDsn, gormConfig)
+	rwDB, err := OpenDatabaseWithRetry(ctx, rwDsn, gormConfig, logger)
 	if err != nil {
+		log.Debug().Err(err).Msg("open database failed")
 		return GormDB{}, err
 	}
 
 	// Get the underlying sql.DB with retry
-	rwSqlDB, err := GetSQLDBWithRetry(ctx, rwDB)
+	rwSqlDB, err := GetSQLDBWithRetry(ctx, rwDB, logger)
 	if err != nil {
+		log.Debug().Err(err).Msg("get sql.DB failed")
 		return GormDB{}, err
 	}
 
@@ -121,6 +129,7 @@ func OpenAndInitializeDB(ctx context.Context, rwDsn, roDsn string, gormConfig *g
 	collector := metrics.NewStatsCollector(rwSqlDB, metrics.SubsystemRW)
 	if err := prometheus.Register(collector); err != nil {
 		if _, ok := err.(prometheus.AlreadyRegisteredError); !ok {
+			log.Debug().Err(err).Msg("register read-write metrics collector failed")
 			return GormDB{}, fmt.Errorf("failed to register read-write metrics collector: %w", err)
 		}
 	}
@@ -128,14 +137,16 @@ func OpenAndInitializeDB(ctx context.Context, rwDsn, roDsn string, gormConfig *g
 	var roDB *gormio.DB
 	if roDsn != "" {
 		// Open gorm read-only database with retry (if dsn provided)
-		roDB, err = OpenDatabaseWithRetry(ctx, roDsn, gormConfig)
+		roDB, err = OpenDatabaseWithRetry(ctx, roDsn, gormConfig, logger)
 		if err != nil {
+			log.Debug().Err(err).Msg("open database failed")
 			return GormDB{}, err
 		}
 
 		// Get the underlying sql.DB with retry
-		roSqlDB, err := GetSQLDBWithRetry(ctx, roDB)
+		roSqlDB, err := GetSQLDBWithRetry(ctx, roDB, logger)
 		if err != nil {
+			log.Debug().Err(err).Msg("get sql.DB failed")
 			return GormDB{}, err
 		}
 
@@ -146,6 +157,7 @@ func OpenAndInitializeDB(ctx context.Context, rwDsn, roDsn string, gormConfig *g
 		collector := metrics.NewStatsCollector(roSqlDB, metrics.SubsystemRO)
 		if err := prometheus.Register(collector); err != nil {
 			if _, ok := err.(prometheus.AlreadyRegisteredError); !ok {
+				log.Debug().Err(err).Msg("register read-only metrics collector failed")
 				return GormDB{}, fmt.Errorf("failed to register read-only metrics collector: %w", err)
 			}
 		}
@@ -161,8 +173,12 @@ func OpenAndInitializeDB(ctx context.Context, rwDsn, roDsn string, gormConfig *g
 	}, nil
 }
 
-// OpenDataBaseWithRetry opens a gorm database with a maximum of 5 retries and exponential backoff.
-func OpenDatabaseWithRetry(ctx context.Context, dsn string, gormConfig *gormio.Config) (*gormio.DB, error) {
+// OpenDatabaseWithRetry opens a gorm database with a maximum of 5 retries and exponential backoff.
+// logger is the shared zerolog logger: every failed attempt and the final failure are
+// reported at Debug with the attempt number. The DSN is never logged.
+func OpenDatabaseWithRetry(ctx context.Context, dsn string, gormConfig *gormio.Config, logger zerolog.Logger) (*gormio.DB, error) {
+	log := logger.With().Str("func", "OpenDatabaseWithRetry").Logger()
+
 	// If dsn is empty, return an error
 	if strings.TrimSpace(dsn) == "" {
 		return nil, fmt.Errorf("database url missing")
@@ -173,17 +189,24 @@ func OpenDatabaseWithRetry(ctx context.Context, dsn string, gormConfig *gormio.C
 		opener = postgresOpen
 	}
 	// Open gorm database with retry
+	attempt := 0
 	db, err := backoff.Retry(ctx, func() (*gormio.DB, error) {
-		db, err := gormOpen(opener(dsn), gormConfig)
+		attempt++
+		opened, err := gormOpen(opener(dsn), gormConfig)
 		if err != nil {
 			if strings.Contains(err.Error(), "cannot parse") {
-				return nil, backoff.Permanent(err)
+				// The driver echoes the connection string in a parse error, and the
+				// password lives in that string, so the cause is dropped rather than
+				// logged or wrapped: docs/patterns.md §2 forbids logging a DSN.
+				return nil, backoff.Permanent(errors.New("database url cannot be parsed"))
 			}
+			log.Debug().Int("attempt", attempt).Err(err).Msg("open database attempt failed")
 			return nil, err
 		}
-		return db, nil
+		return opened, nil
 	}, backoff.WithBackOff(backoff.NewExponentialBackOff()), backoff.WithMaxTries(5))
 	if err != nil {
+		log.Debug().Int("attempt", attempt).Err(err).Msg("open database failed")
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
 
@@ -191,12 +214,24 @@ func OpenDatabaseWithRetry(ctx context.Context, dsn string, gormConfig *gormio.C
 }
 
 // GetSQLDBWithRetry gets the underlying sql.DB with a maximum of 5 retries and exponential backoff.
-func GetSQLDBWithRetry(ctx context.Context, db *gormio.DB) (*sql.DB, error) {
+// logger is the shared zerolog logger: every failed attempt and the final failure are
+// reported at Debug with the attempt number.
+func GetSQLDBWithRetry(ctx context.Context, db *gormio.DB, logger zerolog.Logger) (*sql.DB, error) {
+	log := logger.With().Str("func", "GetSQLDBWithRetry").Logger()
+
 	// Get the underlying sql.DB with retry
+	attempt := 0
 	sqlDB, err := backoff.Retry(ctx, func() (*sql.DB, error) {
-		return db.DB()
+		attempt++
+		got, err := db.DB()
+		if err != nil {
+			log.Debug().Int("attempt", attempt).Err(err).Msg("get sql.DB attempt failed")
+			return nil, err
+		}
+		return got, nil
 	}, backoff.WithBackOff(backoff.NewExponentialBackOff()), backoff.WithMaxTries(5))
 	if err != nil {
+		log.Debug().Int("attempt", attempt).Err(err).Msg("get sql.DB failed")
 		return nil, fmt.Errorf("failed to get sql.DB: %w", err)
 	}
 

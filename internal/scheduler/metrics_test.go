@@ -200,7 +200,7 @@ func TestNewMuxRecordsREDMetrics(t *testing.T) {
 			requestsTotal.Reset()
 			requestDuration.Reset()
 
-			mux := NewMux(service.NewBooking(notFoundStore{}), zerolog.Nop())
+			mux := NewMux(service.NewBooking(notFoundStore{}, zerolog.Nop()), zerolog.Nop())
 			recorder := httptest.NewRecorder()
 			mux.ServeHTTP(recorder, httptest.NewRequest(tc.method, tc.path, nil))
 			require.Equal(t, tc.wantStatus, recorder.Code)
@@ -227,7 +227,7 @@ func TestNewMuxRecordsREDMetrics(t *testing.T) {
 func TestRequestDurationObservesLatency(t *testing.T) {
 	requestDuration.Reset()
 
-	mux := NewMux(service.NewBooking(notFoundStore{}), zerolog.Nop())
+	mux := NewMux(service.NewBooking(notFoundStore{}, zerolog.Nop()), zerolog.Nop())
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
@@ -316,7 +316,7 @@ func TestNewMuxServesMetricsEndpoint(t *testing.T) {
 	requestDuration.Reset()
 	requestsInFlight.Set(0)
 
-	mux := NewMux(service.NewBooking(notFoundStore{}), zerolog.Nop())
+	mux := NewMux(service.NewBooking(notFoundStore{}, zerolog.Nop()), zerolog.Nop())
 
 	// One routed request so the counters are non-empty.
 	health := httptest.NewRecorder()
@@ -440,8 +440,8 @@ func (f fakeContext) Status() int { return f.status }
 // share one /metrics handler without a duplicate-registration panic.
 func TestMetricsAreRegisteredOnce(t *testing.T) {
 	require.NotPanics(t, func() {
-		NewMux(service.NewBooking(notFoundStore{}), zerolog.Nop())
-		NewMux(service.NewBooking(notFoundStore{}), zerolog.Nop())
+		NewMux(service.NewBooking(notFoundStore{}, zerolog.Nop()), zerolog.Nop())
+		NewMux(service.NewBooking(notFoundStore{}, zerolog.Nop()), zerolog.Nop())
 	})
 
 	families, err := prometheus.DefaultGatherer.Gather()

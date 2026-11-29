@@ -8,6 +8,7 @@ import (
 
 	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 )
 
 // Store defines the persistence and lookup operations required by the booking service.
@@ -47,11 +48,16 @@ type Store interface {
 type Booking struct {
 	// store is the persistence store used by Booking.
 	store Store
+	// logger records every error the service catches from a store call or a
+	// domain constructor, so a failure is visible before it is returned.
+	logger zerolog.Logger
 }
 
-// NewBooking creates a new Booking service instance with the given store.
-func NewBooking(store Store) *Booking {
-	return &Booking{store: store}
+// NewBooking creates a new Booking service instance with the given store and
+// logger. The logger receives one Debug event for every error the service
+// catches, tagged with the method and the identifiers of the failed call.
+func NewBooking(store Store, logger zerolog.Logger) *Booking {
+	return &Booking{store: store, logger: logger}
 }
 
 // CheckAvailability checks if a service slot is available at a dealership.
@@ -66,13 +72,22 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 		availabilityChecksTotal.WithLabelValues(boolLabel(available)).Inc()
 	}()
 
+	log := s.logger.With().
+		Str("func", "Booking.CheckAvailability").
+		Str("dealership_id", req.DealershipID.String()).
+		Str("service_type_id", req.ServiceTypeID.String()).
+		Time("start_time", req.StartTime).
+		Logger()
+
 	dealership, err := s.store.GetDealership(ctx, req.DealershipID)
 	if err != nil {
+		log.Debug().Err(err).Msg("get dealership failed")
 		return nil, err
 	}
 
 	serviceType, err := s.store.GetServiceType(ctx, req.ServiceTypeID)
 	if err != nil {
+		log.Debug().Err(err).Msg("get service type failed")
 		return nil, err
 	}
 
@@ -80,11 +95,13 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 
 	w, err := model.NewScheduleWindow(dealership.Timezone, req.StartTime, endTime)
 	if err != nil {
+		log.Debug().Err(err).Msg("create schedule window failed")
 		return nil, fmt.Errorf("%w: failed to create schedule window: %v", model.ErrInvalidInput, err)
 	}
 
 	operatingHours, err := s.store.ListOperatingHours(ctx, req.DealershipID)
 	if err != nil {
+		log.Debug().Err(err).Msg("list operating hours failed")
 		return nil, err
 	}
 
@@ -111,6 +128,7 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 	techIDs, err := s.store.FindEligibleTechnicians(ctx, req.DealershipID, req.ServiceTypeID, w)
 	allocationSearchDuration.WithLabelValues(lookupTechnician).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
+		log.Debug().Err(err).Msg("find eligible technicians failed")
 		return nil, err
 	}
 
@@ -118,6 +136,7 @@ func (s *Booking) CheckAvailability(ctx context.Context, req CheckAvailabilityRe
 	bayIDs, err := s.store.FindEligibleServiceBays(ctx, req.DealershipID, req.ServiceTypeID, w)
 	allocationSearchDuration.WithLabelValues(lookupBay).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
+		log.Debug().Err(err).Msg("find eligible service bays failed")
 		return nil, err
 	}
 
@@ -158,23 +177,38 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 		appointmentsTotal.WithLabelValues(resultLabel(err), appointmentReason(err)).Inc()
 	}()
 
+	log := s.logger.With().
+		Str("func", "Booking.CreateAppointment").
+		Str("dealership_id", req.DealershipID.String()).
+		Str("service_type_id", req.ServiceTypeID.String()).
+		Str("customer_id", req.CustomerID.String()).
+		Time("start_time", req.StartTime).
+		Logger()
+
 	dealership, err := s.store.GetDealership(ctx, req.DealershipID)
 	if err != nil {
+		log.Debug().Err(err).Msg("get dealership failed")
 		return nil, err
 	}
 
 	serviceType, err := s.store.GetServiceType(ctx, req.ServiceTypeID)
 	if err != nil {
+		log.Debug().Err(err).Msg("get service type failed")
 		return nil, err
 	}
 
 	_, err = s.store.GetCustomer(ctx, req.CustomerID)
 	if err != nil {
+		log.Debug().Err(err).Msg("get customer failed")
 		return nil, err
 	}
 
 	vehicle, err := s.store.GetVehicle(ctx, req.VehicleID)
 	if err != nil {
+		log.Debug().
+			Str("vehicle_id", req.VehicleID.String()).
+			Err(err).
+			Msg("get vehicle failed")
 		return nil, err
 	}
 
@@ -186,11 +220,13 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 
 	w, err := model.NewScheduleWindow(dealership.Timezone, req.StartTime, endTime)
 	if err != nil {
+		log.Debug().Err(err).Msg("create schedule window failed")
 		return nil, fmt.Errorf("%w: failed to create schedule window: %v", model.ErrInvalidInput, err)
 	}
 
 	operatingHours, err := s.store.ListOperatingHours(ctx, req.DealershipID)
 	if err != nil {
+		log.Debug().Err(err).Msg("list operating hours failed")
 		return nil, err
 	}
 
@@ -205,6 +241,7 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 	techIDs, err := s.store.FindEligibleTechnicians(ctx, req.DealershipID, req.ServiceTypeID, w)
 	allocationSearchDuration.WithLabelValues(lookupTechnician).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
+		log.Debug().Err(err).Msg("find eligible technicians failed")
 		return nil, err
 	}
 
@@ -212,6 +249,7 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 	bayIDs, err := s.store.FindEligibleServiceBays(ctx, req.DealershipID, req.ServiceTypeID, w)
 	allocationSearchDuration.WithLabelValues(lookupBay).Observe(time.Since(searchStart).Seconds())
 	if err != nil {
+		log.Debug().Err(err).Msg("find eligible service bays failed")
 		return nil, err
 	}
 
@@ -243,18 +281,31 @@ func (s *Booking) CreateAppointment(ctx context.Context, req CreateAppointmentRe
 	// and only give up once all of them conflict. Each attempt carries a fresh
 	// ID because the losing transaction rolled back and left no row behind.
 	var lastErr error
+	attempt := 0
 	for _, techID := range techIDs {
 		for _, bayID := range bayIDs {
-			attempt := appt
-			attempt.ID = uuid.New()
-			if err := s.store.CreateAppointment(ctx, attempt, techID, bayID); err != nil {
+			attempt++
+			attemptAppt := appt
+			attemptAppt.ID = uuid.New()
+			if err := s.store.CreateAppointment(ctx, attemptAppt, techID, bayID); err != nil {
 				if !errors.Is(err, model.ErrConflict) {
+					log.Debug().
+						Int("attempt", attempt).
+						Str("technician_id", techID.String()).
+						Str("service_bay_id", bayID.String()).
+						Err(err).
+						Msg("create appointment failed")
 					return nil, err
 				}
+				log.Debug().
+					Int("attempt", attempt).
+					Str("technician_id", techID.String()).
+					Str("service_bay_id", bayID.String()).
+					Msg("resource pair conflicted")
 				lastErr = err
 				continue
 			}
-			response := newAppointmentResponse(attempt, techID, bayID)
+			response := newAppointmentResponse(attemptAppt, techID, bayID)
 			return &response, nil
 		}
 	}
@@ -288,13 +339,20 @@ func resourcesFromAllocations(apptID uuid.UUID, allocations []model.ResourceAllo
 
 // GetAppointment retrieves appointment details by ID.
 func (s *Booking) GetAppointment(ctx context.Context, id uuid.UUID) (*AppointmentResponse, error) {
+	log := s.logger.With().
+		Str("func", "Booking.GetAppointment").
+		Str("appointment_id", id.String()).
+		Logger()
+
 	appt, allocations, err := s.store.GetAppointment(ctx, id)
 	if err != nil {
+		log.Debug().Err(err).Msg("get appointment failed")
 		return nil, err
 	}
 
 	technicianID, serviceBayID, err := resourcesFromAllocations(appt.ID, allocations)
 	if err != nil {
+		log.Debug().Err(err).Msg("resources from allocations failed")
 		return nil, err
 	}
 
@@ -304,8 +362,21 @@ func (s *Booking) GetAppointment(ctx context.Context, id uuid.UUID) (*Appointmen
 
 // ListAppointments lists appointments matching the filter with resource allocations.
 func (s *Booking) ListAppointments(ctx context.Context, filter model.AppointmentFilter) ([]AppointmentResponse, error) {
+	c := s.logger.With().Str("func", "Booking.ListAppointments")
+	if filter.CustomerID != nil {
+		c = c.Str("customer_id", filter.CustomerID.String())
+	}
+	if filter.DealershipID != nil {
+		c = c.Str("dealership_id", filter.DealershipID.String())
+	}
+	if filter.Status != "" {
+		c = c.Str("status", filter.Status)
+	}
+	log := c.Logger()
+
 	appointments, allocations, err := s.store.ListAppointmentsWithAllocations(ctx, filter)
 	if err != nil {
+		log.Debug().Err(err).Msg("list appointments failed")
 		return nil, err
 	}
 
@@ -319,8 +390,14 @@ func (s *Booking) CancelAppointment(ctx context.Context, id uuid.UUID) (err erro
 		cancellationsTotal.WithLabelValues(resultLabel(err)).Inc()
 	}()
 
+	log := s.logger.With().
+		Str("func", "Booking.CancelAppointment").
+		Str("appointment_id", id.String()).
+		Logger()
+
 	_, _, err = s.store.GetAppointment(ctx, id)
 	if err != nil {
+		log.Debug().Err(err).Msg("get appointment failed")
 		return err
 	}
 	return s.store.CancelAppointment(ctx, id)
@@ -329,8 +406,13 @@ func (s *Booking) CancelAppointment(ctx context.Context, id uuid.UUID) (err erro
 // ListDealerships lists available dealerships. The returned slice is always
 // non-nil so an empty result encodes as "[]" instead of "null".
 func (s *Booking) ListDealerships(ctx context.Context) ([]DealershipResponse, error) {
+	log := s.logger.With().
+		Str("func", "Booking.ListDealerships").
+		Logger()
+
 	dealerships, err := s.store.ListDealerships(ctx)
 	if err != nil {
+		log.Debug().Err(err).Msg("list dealerships failed")
 		return nil, err
 	}
 
@@ -344,8 +426,13 @@ func (s *Booking) ListDealerships(ctx context.Context) ([]DealershipResponse, er
 // ListServiceTypes lists available service types. The returned slice is
 // always non-nil so an empty result encodes as "[]" instead of "null".
 func (s *Booking) ListServiceTypes(ctx context.Context) ([]ServiceTypeResponse, error) {
+	log := s.logger.With().
+		Str("func", "Booking.ListServiceTypes").
+		Logger()
+
 	serviceTypes, err := s.store.ListServiceTypes(ctx)
 	if err != nil {
+		log.Debug().Err(err).Msg("list service types failed")
 		return nil, err
 	}
 

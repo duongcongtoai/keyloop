@@ -9,6 +9,7 @@ import (
 
 	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -187,7 +188,7 @@ func TestBookingCreateAppointmentGetterErrors(t *testing.T) {
 			store := fixture.store(fixture.technicianIDs, fixture.bayIDs)
 			tt.fail(store)
 
-			resp, err := NewBooking(store).CreateAppointment(context.Background(), fixture.createRequest())
+			resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), fixture.createRequest())
 
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, errStore)
@@ -208,7 +209,7 @@ func TestBookingCreateAppointmentVehicleCustomerMismatch(t *testing.T) {
 		return &model.Vehicle{ID: id, CustomerID: otherCustomerID}, nil
 	}
 
-	resp, err := NewBooking(store).CreateAppointment(context.Background(), fixture.createRequest())
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), fixture.createRequest())
 
 	assert.Nil(t, resp)
 	assert.ErrorIs(t, err, model.ErrVehicleCustomerMismatch)
@@ -226,7 +227,7 @@ func TestBookingCreateAppointmentInvalidTimezone(t *testing.T) {
 		return &model.Dealership{ID: id, Timezone: "Not/AZone"}, nil
 	}
 
-	resp, err := NewBooking(store).CreateAppointment(context.Background(), fixture.createRequest())
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), fixture.createRequest())
 
 	assert.Nil(t, resp)
 	assert.ErrorIs(t, err, model.ErrInvalidInput)
@@ -243,7 +244,7 @@ func TestBookingCreateAppointmentOutsideOperatingHours(t *testing.T) {
 	fixture.end = fixture.start.Add(60 * time.Minute)
 	store := fixture.store(fixture.technicianIDs, fixture.bayIDs)
 
-	resp, err := NewBooking(store).CreateAppointment(context.Background(), fixture.createRequest())
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), fixture.createRequest())
 
 	assert.Nil(t, resp)
 	assert.ErrorIs(t, err, model.ErrOutsideOperatingHours)
@@ -292,7 +293,7 @@ func TestBookingCreateAppointmentEligibilitySentinels(t *testing.T) {
 			fixture := newBookingFixture(t)
 			store := fixture.store(tt.techs, tt.bays)
 
-			resp, err := NewBooking(store).CreateAppointment(context.Background(), fixture.createRequest())
+			resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), fixture.createRequest())
 
 			assert.Nil(t, resp)
 			assert.ErrorIs(t, err, tt.wantErr)
@@ -309,7 +310,7 @@ func TestBookingCreateAppointmentSuccess(t *testing.T) {
 	store := fixture.store(fixture.technicianIDs, fixture.bayIDs)
 	req := fixture.createRequest()
 
-	resp, err := NewBooking(store).CreateAppointment(context.Background(), req)
+	resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), req)
 	require.NoError(t, err)
 	require.Len(t, store.createCalls, 1)
 	call := store.createCalls[0]
@@ -388,7 +389,7 @@ func TestBookingCreateAppointmentConflictFallback(t *testing.T) {
 			return model.ErrConflict
 		}
 
-		resp, err := NewBooking(store).CreateAppointment(context.Background(), fixture.createRequest())
+		resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), fixture.createRequest())
 
 		assert.Nil(t, resp)
 		assert.ErrorIs(t, err, model.ErrConflict)
@@ -414,7 +415,7 @@ func TestBookingCreateAppointmentConflictFallback(t *testing.T) {
 			return nil
 		}
 
-		resp, err := NewBooking(store).CreateAppointment(context.Background(), fixture.createRequest())
+		resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), fixture.createRequest())
 
 		require.NoError(t, err)
 		require.NotNil(t, resp)
@@ -452,7 +453,7 @@ func TestBookingCreateAppointmentConflictFallback(t *testing.T) {
 			return nil
 		}
 
-		resp, err := NewBooking(store).CreateAppointment(context.Background(), fixture.createRequest())
+		resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), fixture.createRequest())
 
 		require.NoError(t, err)
 		require.NotNil(t, resp)
@@ -467,7 +468,7 @@ func TestBookingCreateAppointmentConflictFallback(t *testing.T) {
 			return boom
 		}
 
-		resp, err := NewBooking(store).CreateAppointment(context.Background(), fixture.createRequest())
+		resp, err := NewBooking(store, zerolog.Nop()).CreateAppointment(context.Background(), fixture.createRequest())
 
 		assert.Nil(t, resp)
 		assert.Equal(t, boom, err, "the store error must be returned unchanged, not masked by a conflict")
@@ -487,7 +488,7 @@ func TestBookingCheckAvailabilityOutsideHours(t *testing.T) {
 	store := fixture.store(fixture.technicianIDs, fixture.bayIDs)
 	req := fixture.checkRequest()
 
-	resp, err := NewBooking(store).CheckAvailability(context.Background(), req)
+	resp, err := NewBooking(store, zerolog.Nop()).CheckAvailability(context.Background(), req)
 	require.NoError(t, err)
 
 	assert.False(t, resp.Available)
@@ -559,7 +560,7 @@ func TestBookingCheckAvailabilityReasons(t *testing.T) {
 			fixture := newBookingFixture(t)
 			store := fixture.store(tt.techs, tt.bays)
 
-			resp, err := NewBooking(store).CheckAvailability(context.Background(), fixture.checkRequest())
+			resp, err := NewBooking(store, zerolog.Nop()).CheckAvailability(context.Background(), fixture.checkRequest())
 			require.NoError(t, err)
 
 			assert.Equal(t, tt.wantAvailable, resp.Available)
@@ -651,7 +652,7 @@ func TestBookingCheckAvailabilityErrors(t *testing.T) {
 			store := fixture.store(fixture.technicianIDs, fixture.bayIDs)
 			tt.mutate(store)
 
-			resp, err := NewBooking(store).CheckAvailability(context.Background(), fixture.checkRequest())
+			resp, err := NewBooking(store, zerolog.Nop()).CheckAvailability(context.Background(), fixture.checkRequest())
 
 			assert.Nil(t, resp)
 			assert.ErrorIs(t, err, tt.wantErr)
@@ -670,7 +671,7 @@ func TestBookingGetAppointment(t *testing.T) {
 		},
 	}
 
-	resp, err := NewBooking(store).GetAppointment(context.Background(), fixture.dealershipID)
+	resp, err := NewBooking(store, zerolog.Nop()).GetAppointment(context.Background(), fixture.dealershipID)
 
 	assert.Nil(t, resp)
 	assert.ErrorIs(t, err, errStore)
@@ -685,7 +686,7 @@ func TestBookingListAppointments(t *testing.T) {
 		},
 	}
 
-	resp, err := NewBooking(store).ListAppointments(context.Background(), model.AppointmentFilter{})
+	resp, err := NewBooking(store, zerolog.Nop()).ListAppointments(context.Background(), model.AppointmentFilter{})
 
 	assert.Nil(t, resp)
 	assert.ErrorIs(t, err, errStore)
@@ -703,7 +704,7 @@ func TestBookingCancelAppointment(t *testing.T) {
 			},
 		}
 
-		err := NewBooking(store).CancelAppointment(context.Background(), fixture.customerID)
+		err := NewBooking(store, zerolog.Nop()).CancelAppointment(context.Background(), fixture.customerID)
 
 		assert.ErrorIs(t, err, errStore)
 		assert.Zero(t, store.callsOf("CancelAppointment"))
@@ -719,7 +720,7 @@ func TestBookingCancelAppointment(t *testing.T) {
 			},
 		}
 
-		err := NewBooking(store).CancelAppointment(context.Background(), fixture.customerID)
+		err := NewBooking(store, zerolog.Nop()).CancelAppointment(context.Background(), fixture.customerID)
 
 		assert.ErrorIs(t, err, errStore)
 		assert.Equal(t, []string{"GetAppointment", "CancelAppointment"}, store.calls)

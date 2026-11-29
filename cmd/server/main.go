@@ -17,7 +17,7 @@ import (
 	"github.com/duongcongtoai/keyloop/internal/scheduler"
 	"github.com/duongcongtoai/keyloop/internal/scheduler/model"
 	"github.com/duongcongtoai/keyloop/internal/scheduler/service"
-	"github.com/duongcongtoai/keyloop/log"
+	logpkg "github.com/duongcongtoai/keyloop/log"
 	"github.com/rs/zerolog"
 	gormio "gorm.io/gorm"
 )
@@ -36,39 +36,44 @@ func main() {
 		logLevel = "info"
 	}
 
-	logger := log.NewLogger(logLevel)
+	logger := logpkg.NewLogger(logLevel)
+	// Two objects, on purpose (docs/patterns.md §2): logger stays bare because it is
+	// handed to the GORM adapter, the store, the booking service, the migration
+	// helper, and the HTTP mux, each of which initialises its own func field; log is
+	// main's scoped object so its own events carry func exactly once.
+	log := logger.With().Str("func", "main").Logger()
 
 	// There is no built-in DSN: the Makefile and docker-compose own the defaults,
 	// so an unset DATABASE_URL is a mistake the operator has to hear about.
 	if databaseURL == "" {
-		logger.Fatal().Str("func", "main").Msg("DATABASE_URL is required: export it or run through the Makefile")
+		log.Fatal().Msg("DATABASE_URL is required: export it or run through the Makefile")
 	}
 
 	ctx := context.Background()
 
-	logger.Info().Str("func", "main").Str("dsn", redactDSN(databaseURL)).Msg("connecting to database")
+	log.Info().Str("dsn", redactDSN(databaseURL)).Msg("connecting to database")
 	// OpenAndInitializeDB applies the pool configuration and registers the
 	// database/sql connection-pool collector, so the exported metrics include
 	// go_db_stats_connections_* from the first scrape.
 	cfg := dbcmd.Default()
 	gormConfig := &gormio.Config{Logger: dbprovider.NewLogger(logger)}
-	provider, err := dbprovider.OpenAndInitializeDB(ctx, databaseURL, "", gormConfig, &cfg)
+	provider, err := dbprovider.OpenAndInitializeDB(ctx, databaseURL, "", gormConfig, &cfg, logger)
 	if err != nil {
-		logger.Fatal().Str("func", "main").Err(err).Msg("failed to connect to database")
+		log.Fatal().Err(err).Msg("failed to connect to database")
 	}
 
 	sqlDB, err := provider.GetDB(context.Background()).DB()
 	if err != nil {
-		logger.Fatal().Str("func", "main").Err(err).Msg("failed to retrieve underlying sql.DB")
+		log.Fatal().Err(err).Msg("failed to retrieve underlying sql.DB")
 	}
 
-	logger.Info().Str("func", "main").Msg("running database migrations")
-	if err := migrate.Up(ctx, sqlDB); err != nil {
-		logger.Fatal().Str("func", "main").Err(err).Msg("failed to apply database migrations")
+	log.Info().Msg("running database migrations")
+	if err := migrate.Up(ctx, sqlDB, logger); err != nil {
+		log.Fatal().Err(err).Msg("failed to apply database migrations")
 	}
 
-	store := model.NewGormStore(&provider)
-	svc := service.NewBooking(store)
+	store := model.NewGormStore(&provider, logger)
+	svc := service.NewBooking(store, logger)
 
 	mux := scheduler.NewMux(svc, logger)
 
@@ -86,24 +91,28 @@ func main() {
 	go startServer(logger, server, port)
 
 	sig := <-shutdownChan
-	logger.Info().Str("func", "main").Str("signal", sig.String()).Msg("shutdown signal received")
+	log.Info().Str("signal", sig.String()).Msg("shutdown signal received")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		logger.Error().Str("func", "main").Err(err).Msg("graceful shutdown failed")
+		log.Error().Err(err).Msg("graceful shutdown failed")
 	} else {
-		logger.Info().Str("func", "main").Msg("HTTP server stopped gracefully")
+		log.Info().Msg("HTTP server stopped gracefully")
 	}
 }
 
 // startServer serves the API until Shutdown is called. It runs on its own
 // goroutine so main can wait for the shutdown signal.
 func startServer(logger zerolog.Logger, server *http.Server, port string) {
-	logger.Info().Str("func", "startServer").Str("port", port).Msg("starting HTTP server")
+	// The logger arrives bare from main: this function owns the func field of its
+	// own events (docs/patterns.md §2).
+	log := logger.With().Str("func", "startServer").Logger()
+
+	log.Info().Str("port", port).Msg("starting HTTP server")
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		logger.Fatal().Str("func", "startServer").Err(err).Msg("HTTP server failed")
+		log.Fatal().Err(err).Msg("HTTP server failed")
 	}
 }
 

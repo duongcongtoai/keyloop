@@ -51,10 +51,10 @@ func openRaceStore(t *testing.T) (*model.GormStore, dbprovider.Provider) {
 	sqlDB, err := gormDB.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	require.NoError(t, migrate.Up(context.Background(), sqlDB))
+	require.NoError(t, migrate.Up(context.Background(), sqlDB, zerolog.Nop()))
 
 	provider := dbprovider.New(gormDB)
-	return model.NewGormStore(&provider), &provider
+	return model.NewGormStore(&provider, zerolog.Nop()), &provider
 }
 
 // raceZone loads Europe/Berlin, the timezone of the dealership every race
