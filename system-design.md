@@ -1032,48 +1032,7 @@ This avoids losing notifications when a database transaction succeeds but an ext
 
 ---
 
-# 14. GenAI Usage in the Design Phase
-
-GenAI was used as a design and brainstorming assistant during the architecture phase.
-
-Its contributions included:
-
-### Domain Exploration
-
-- Identifying relevant scheduling terminology.
-- Exploring the distinction between dealership operating hours, technician schedules, and ServiceBay schedules.
-- Identifying realistic operational exceptions such as technician leave and equipment maintenance.
-
-### Architecture Exploration
-
-- Evaluating modular monolith versus microservices.
-- Exploring different resource allocation models.
-- Comparing separate resource allocation tables with a unified resource allocation model.
-
-### Data Modeling
-
-- Exploring relational entities and relationships.
-- Identifying the need for recurring schedules and availability exceptions.
-- Evaluating PostgreSQL range types and exclusion constraints.
-
-### Reliability Considerations
-
-- Identifying race conditions in concurrent booking requests.
-- Exploring atomic database transactions.
-- Identifying idempotency requirements and failure scenarios.
-
-### Human Validation
-
-GenAI-generated suggestions were treated as proposals rather than authoritative design decisions.
-
-The final architecture, assumptions, schema, and implementation details require validation through:
-
-- Review of business requirements.
-- Review of edge cases.
-
----
-
-# 15. Implementation Roadmap
+# 14. Implementation Roadmap
 
 The implementation is divided into incremental stages.
 
