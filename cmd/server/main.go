@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,8 +24,24 @@ import (
 	gormio "gorm.io/gorm"
 )
 
-// main starts the Unified Service Scheduler HTTP server.
+// main starts the Unified Service Scheduler HTTP server and exits non-zero when
+// run reports a failure.
+//
+// This is the only place in the process that calls os.Exit, and it is reached
+// after every defer in run has finished. zerolog's Fatal level exits through
+// os.Exit itself, which skips deferred functions, so a startup failure would
+// lose the span batch the tracing exporter still holds. run returns errors
+// instead, which is why nothing below may call Fatal.
 func main() {
+	if err := run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+// run wires the process and blocks until the HTTP server stops, a startup step
+// fails, or ListenAndServe reports a failure. Every defer registered here runs
+// before the error reaches main, so the tracing flush covers every path.
+func run() error {
 	databaseURL := os.Getenv("DATABASE_URL")
 
 	port := os.Getenv("PORT")
@@ -41,13 +58,14 @@ func main() {
 	// Two objects, on purpose (docs/patterns.md §2): logger stays bare because it is
 	// handed to the GORM adapter, the store, the booking service, the migration
 	// helper, and the HTTP mux, each of which initialises its own func field; log is
-	// main's scoped object so its own events carry func exactly once.
-	log := logger.With().Str("func", "main").Logger()
+	// run's scoped object so its own events carry func exactly once.
+	log := logger.With().Str("func", "run").Logger()
 
 	// There is no built-in DSN: the Makefile and docker-compose own the defaults,
 	// so an unset DATABASE_URL is a mistake the operator has to hear about.
 	if databaseURL == "" {
-		log.Fatal().Msg("DATABASE_URL is required: export it or run through the Makefile")
+		log.Error().Msg("DATABASE_URL is required: export it or run through the Makefile")
+		return errors.New("DATABASE_URL is required")
 	}
 
 	ctx := context.Background()
@@ -71,9 +89,9 @@ func main() {
 	// still runs last: after server.Shutdown further down has drained the
 	// in-flight requests, which is the batch that must be complete.
 	//
-	// Coverage note: the log.Fatal calls below, and the one startServer makes on
-	// its goroutine, exit through os.Exit and so skip this flush. A startup
-	// failure never exports the spans it created, on purpose.
+	// Because run returns errors instead of calling Fatal, no path out of this
+	// function can skip the flush: a startup failure exports the spans it created
+	// before main exits.
 	defer shutdownTracing(traceShutdown, logger)
 
 	log.Info().Str("dsn", redactDSN(databaseURL)).Msg("connecting to database")
@@ -84,17 +102,20 @@ func main() {
 	gormConfig := &gormio.Config{Logger: dbprovider.NewLogger(logger)}
 	provider, err := dbprovider.OpenAndInitializeDB(ctx, databaseURL, "", gormConfig, &cfg, logger)
 	if err != nil {
-		log.Fatal().Err(err).Msg("failed to connect to database")
+		log.Error().Err(err).Msg("failed to connect to database")
+		return fmt.Errorf("connect to database: %w", err)
 	}
 
 	sqlDB, err := provider.GetDB(context.Background()).DB()
 	if err != nil {
-		log.Fatal().Err(err).Msg("failed to retrieve underlying sql.DB")
+		log.Error().Err(err).Msg("failed to retrieve underlying sql.DB")
+		return fmt.Errorf("retrieve underlying sql.DB: %w", err)
 	}
 
 	log.Info().Msg("running database migrations")
 	if err := migrate.Up(ctx, sqlDB, logger); err != nil {
-		log.Fatal().Err(err).Msg("failed to apply database migrations")
+		log.Error().Err(err).Msg("failed to apply database migrations")
+		return fmt.Errorf("apply database migrations: %w", err)
 	}
 
 	store := model.NewGormStore(&provider, logger)
@@ -113,19 +134,36 @@ func main() {
 	shutdownChan := make(chan os.Signal, 1)
 	signal.Notify(shutdownChan, os.Interrupt, syscall.SIGTERM)
 
-	go startServer(logger, server, port)
+	// Capacity 1 so the goroutine can hand the failure over and finish even when
+	// run has already returned through the signal branch: nothing may block on a
+	// send to a channel nobody reads.
+	serveErr := make(chan error, 1)
+	go func() {
+		if err := startServer(logger, server, port); err != nil {
+			serveErr <- err
+		}
+	}()
 
-	sig := <-shutdownChan
-	log.Info().Str("signal", sig.String()).Msg("shutdown signal received")
+	select {
+	case err := <-serveErr:
+		// startServer already logged and wrapped it; run is the layer that stops.
+		log.Error().Err(err).Msg("HTTP server failed")
+		return err
+	case sig := <-shutdownChan:
+		log.Info().Str("signal", sig.String()).Msg("shutdown signal received")
+	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Error().Err(err).Msg("graceful shutdown failed")
-	} else {
-		log.Info().Msg("HTTP server stopped gracefully")
+		return fmt.Errorf("graceful shutdown: %w", err)
 	}
+
+	log.Info().Msg("HTTP server stopped gracefully")
+
+	return nil
 }
 
 // traceShutdownTimeout bounds how long the process waits for the last batch of
@@ -138,7 +176,7 @@ const traceShutdownTimeout = 5 * time.Second
 // failure at this layer, the one that stops: nothing below retries it and the
 // process is exiting.
 func shutdownTracing(shutdown func(context.Context) error, logger zerolog.Logger) {
-	// The logger arrives bare from main: this function owns the func field of its
+	// The logger arrives bare from run: this function owns the func field of its
 	// own events (docs/patterns.md §2).
 	log := logger.With().Str("func", "shutdownTracing").Logger()
 
@@ -151,16 +189,21 @@ func shutdownTracing(shutdown func(context.Context) error, logger zerolog.Logger
 }
 
 // startServer serves the API until Shutdown is called. It runs on its own
-// goroutine so main can wait for the shutdown signal.
-func startServer(logger zerolog.Logger, server *http.Server, port string) {
-	// The logger arrives bare from main: this function owns the func field of its
+// goroutine so run can wait for the shutdown signal or for this failure, and it
+// returns instead of exiting so the defers in run still flush the spans.
+// A server closed by Shutdown is the expected outcome and returns nil.
+func startServer(logger zerolog.Logger, server *http.Server, port string) error {
+	// The logger arrives bare from run: this function owns the func field of its
 	// own events (docs/patterns.md §2).
 	log := logger.With().Str("func", "startServer").Logger()
 
 	log.Info().Str("port", port).Msg("starting HTTP server")
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatal().Err(err).Msg("HTTP server failed")
+		log.Error().Err(err).Msg("HTTP server failed")
+		return fmt.Errorf("start HTTP server on port %s: %w", port, err)
 	}
+
+	return nil
 }
 
 // redactedDSN is the fixed string redactDSN logs for a database URL it cannot

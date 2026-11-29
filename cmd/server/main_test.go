@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
+	"net"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -13,6 +17,76 @@ import (
 // the credentials survives. The host and port are arbitrary: no command carries a
 // default connection string any more, so the tests invent one.
 const userPassDSN = "postgres://postgres:postgres@localhost:5432/keyloop?sslmode=disable"
+
+// TestStartServerIsNotFatal checks the process shape run depends on: a serve
+// failure is returned as an error rather than exiting through os.Exit, so the
+// deferred tracing flush in run still runs. The cases cover both outcomes
+// ListenAndServe can hand back: ErrServerClosed and a listen failure.
+func TestStartServerIsNotFatal(t *testing.T) {
+	tests := []struct {
+		// name describes the state the server meets.
+		name string
+		// addr is the address to bind.
+		addr string
+		// closed marks the server as shut down before serving starts, which is the
+		// state run leaves it in when the shutdown signal wins the select.
+		closed bool
+		// occupy binds a listener to an ephemeral port first, so the bind fails.
+		occupy bool
+		// wantErr reports whether startServer must return an error.
+		wantErr bool
+		// wantContains is a substring the returned error must carry.
+		wantContains string
+	}{
+		{
+			name:   "a server closed by Shutdown is not a failure",
+			addr:   "127.0.0.1:0",
+			closed: true,
+		},
+		{
+			name:         "an unparsable port is a failure",
+			addr:         "127.0.0.1:99999",
+			wantErr:      true,
+			wantContains: "invalid port",
+		},
+		{
+			name:         "a port another listener holds is a failure",
+			occupy:       true,
+			wantErr:      true,
+			wantContains: "address already in use",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			addr := tc.addr
+			if tc.occupy {
+				ln, err := net.Listen("tcp", "127.0.0.1:0")
+				require.NoError(t, err)
+				defer func() { assert.NoError(t, ln.Close()) }()
+				addr = ln.Addr().String()
+			}
+
+			server := &http.Server{Addr: addr}
+			if tc.closed {
+				require.NoError(t, server.Shutdown(context.Background()))
+			}
+
+			err := startServer(zerolog.Nop(), server, addr)
+
+			if !tc.wantErr {
+				assert.NoError(t, err, "ErrServerClosed must not be reported as a failure")
+				return
+			}
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantContains)
+			// The listen failure survives the wrap: run returns it to main, which
+			// exits non-zero without touching the defers.
+			assert.ErrorAs(t, err, new(*net.OpError))
+		})
+	}
+}
 
 // TestRedactDSN pins the startup log contract: the field still identifies the
 // database, and no credential from the input reaches the output. Every case
