@@ -306,355 +306,42 @@ Stores all persistent domain information and enforces critical scheduling invari
              RESOURCES
 ```
 
-## 5.2 Dealership
+## 5.2 Tables
 
-Represents the physical service location.
+The complete DDL lives in the Goose migration files under `migrations/`, where every new table is introduced by a numbered migration file. This section is a summary of the tables, not a schema specification.
 
-```
-CREATE TABLE dealerships (
-    id UUID PRIMARY KEY,
-    name TEXT NOT NULL,
-    timezone TEXT NOT NULL
-);
-```
-
-The timezone uses an IANA timezone identifier, such as `Europe/Berlin`.
-
-## 5.3 Dealership Operating Hours
-
-Defines when the dealership provides service operations.
-
-```
-CREATE TABLE dealership_operating_hours (
-    id UUID PRIMARY KEY,
-
-    dealership_id UUID NOT NULL
-        REFERENCES dealerships(id),
-
-    weekday SMALLINT NOT NULL
-        CHECK (weekday BETWEEN 1 AND 7),
-
-    start_time TIME NOT NULL,
-    end_time TIME NOT NULL,
-
-    CHECK (start_time < end_time)
-);
-```
-
-Multiple intervals per weekday are supported.
-
-Example:
-
-```
-Monday:
-    08:00 - 12:00
-    13:00 - 18:00
-```
-
-Overnight intervals are initially represented as separate intervals across consecutive weekdays.
-
-## 5.4 Resource
-
-A common identity for all schedulable resources.
-
-```
-CREATE TABLE resources (
-    id UUID PRIMARY KEY,
-
-    dealership_id UUID NOT NULL
-        REFERENCES dealerships(id),
-
-    resource_type TEXT NOT NULL
-        CHECK (
-            resource_type IN (
-                'TECHNICIAN',
-                'SERVICE_BAY'
-            )
-        ),
-
-    status TEXT NOT NULL DEFAULT 'ACTIVE'
-);
-```
-
-This abstraction allows the scheduling and allocation mechanisms to operate on a common resource identity.
-
-Each Technician and ServiceBay has a corresponding Resource record.
-
-## 5.5 Technician
-
-```
-CREATE TABLE technicians (
-    resource_id UUID PRIMARY KEY
-        REFERENCES resources(id),
-
-    name TEXT NOT NULL
-);
-```
-
-Technician qualifications:
-
-```
-CREATE TABLE technician_qualifications (
-    technician_id UUID NOT NULL
-        REFERENCES technicians(resource_id),
-
-    service_type_id UUID NOT NULL,
-
-    valid_until DATE,
-
-    PRIMARY KEY (
-        technician_id,
-        service_type_id
-    )
-);
-```
-
-Qualifications are independent of availability.
-
-A Technician must be both qualified and available.
-
-## 5.6 Technician Working Schedule
-
-```
-CREATE TABLE technician_work_schedule (
-    id UUID PRIMARY KEY,
-
-    technician_id UUID NOT NULL
-        REFERENCES technicians(resource_id),
-
-    weekday SMALLINT NOT NULL
-        CHECK (weekday BETWEEN 1 AND 7),
-
-    start_time TIME NOT NULL,
-    end_time TIME NOT NULL,
-
-    CHECK (start_time < end_time)
-);
-```
-
-Example:
-
-```
-Monday:
-    08:00 - 12:00
-    13:00 - 17:00
-
-Tuesday:
-    08:00 - 12:00
-    13:00 - 17:00
-```
-
-Multiple shifts per day are supported.
-
-## 5.7 ServiceBay
-
-A physical workspace within a dealership.
-
-```
-CREATE TABLE service_bays (
-    resource_id UUID PRIMARY KEY
-        REFERENCES resources(id),
-
-    name TEXT NOT NULL,
-    bay_type TEXT NOT NULL
-);
-```
-
-ServiceBay compatibility:
-
-```
-CREATE TABLE service_bay_service_types (
-    service_bay_id UUID NOT NULL
-        REFERENCES service_bays(resource_id),
-
-    service_type_id UUID NOT NULL,
-
-    PRIMARY KEY (
-        service_bay_id,
-        service_type_id
-    )
-);
-```
-
-A ServiceBay may support multiple service types.
-
-## 5.8 ServiceBay Working Schedule
-
-```
-CREATE TABLE service_bay_work_schedule (
-    id UUID PRIMARY KEY,
-
-    service_bay_id UUID NOT NULL
-        REFERENCES service_bays(resource_id),
-
-    weekday SMALLINT NOT NULL
-        CHECK (weekday BETWEEN 1 AND 7),
-
-    start_time TIME NOT NULL,
-    end_time TIME NOT NULL,
-
-    CHECK (start_time < end_time)
-);
-```
-
-ServiceBay schedules are independent of dealership operating hours.
-
-They can initially be populated from dealership operating hours, but individual bays can have different operating schedules.
-
-## 5.9 Resource Availability Exceptions
-
-Represents temporary resource unavailability.
-
-```
-CREATE TABLE resource_unavailability (
-    id UUID PRIMARY KEY,
-
-    resource_id UUID NOT NULL
-        REFERENCES resources(id),
-
-    start_time TIMESTAMPTZ NOT NULL,
-    end_time TIMESTAMPTZ NOT NULL,
-
-    reason TEXT,
-
-    CHECK (start_time < end_time)
-);
-```
-
-Examples:
-
-| Resource | Start | End | Reason |
-| --- | --- | --- | --- |
-| Technician A | 12:00 | 13:00 | Lunch |
-| Technician B | Dec 2 00:00 | Dec 3 00:00 | Annual leave |
-| Bay 1 | Dec 4 08:00 | Dec 4 18:00 | Maintenance |
-
-Overlapping exceptions are allowed and can be merged during availability calculation.
-
-## 5.10 Service Type
-
-```
-CREATE TABLE service_types (
-    id UUID PRIMARY KEY,
-
-    name TEXT NOT NULL,
-
-    duration_minutes INTEGER NOT NULL
-        CHECK (duration_minutes > 0)
-);
-```
-
-For the initial implementation, service duration is fixed per service type.
-
-Examples:
-
-| Service type | Example duration |
+| Table | Purpose |
 | --- | --- |
-| Oil change | 30 minutes |
-| Tire replacement | 60 minutes |
-| Brake inspection | 45 minutes |
-| General vehicle inspection | 90 minutes |
-| Major service | 180 minutes |
+| `dealerships` | Physical service location; carries its IANA timezone, such as `Europe/Berlin`. |
+| `dealership_operating_hours` | When the dealership operates, as recurring weekday intervals; multiple intervals per weekday are supported. |
+| `resources` | Common identity for anything schedulable, `TECHNICIAN` or `SERVICE_BAY`, so scheduling and allocation work on one identity. |
+| `technicians` | Technician detail on top of its resource row. |
+| `technician_qualifications` | Which service types a technician may perform, with optional expiry; eligibility, not availability. |
+| `technician_work_schedule` | Recurring weekday working hours of a technician; multiple shifts per day are supported. |
+| `service_bays` | Physical workspace detail on top of its resource row. |
+| `service_bay_service_types` | Which service types a bay supports. |
+| `service_bay_work_schedule` | Recurring weekday operating hours of a bay, independent of dealership operating hours. |
+| `resource_unavailability` | Temporary blocked intervals for a resource, such as leave, training, or maintenance. |
+| `service_types` | The service catalogue; fixed duration in minutes per service type. |
+| `customers` | Person requesting service. |
+| `vehicles` | Customer's vehicle. |
+| `appointments` | The confirmed booking: customer, vehicle, dealership, service type, interval, and a snapshot of the agreed duration. |
+| `resource_allocations` | Exclusive reservation of one resource for one appointment over a `TSTZRANGE`; protected by the exclusion constraint in section 6. |
 
-## 5.11 Customer and Vehicle
+## 5.3 Schema Notes
 
-```
-CREATE TABLE customers (
-    id UUID PRIMARY KEY,
+- Every appointment produces exactly two `resource_allocations` rows, one for the technician and one for the service bay.
+- Allocation and exception intervals are half-open `[start, end)`, matching PostgreSQL `TSTZRANGE`. See section 6.
+- Recurring schedules are weekday and time-of-day values interpreted in the dealership's timezone. Appointment timestamps are stored in UTC.
+- `appointments` stores a duration snapshot, so later service-configuration changes never silently alter a confirmed booking.
+- Overlapping unavailability rows are allowed and are merged during availability calculation.
+- Uniqueness and range-overlap rules are enforced in the database, not in application code. The only extension that must exist is:
 
-    name TEXT NOT NULL,
-    email TEXT
-);
+  ```
+  CREATE EXTENSION IF NOT EXISTS btree_gist;
+  ```
 
-CREATE TABLE vehicles (
-    id UUID PRIMARY KEY,
-
-    customer_id UUID NOT NULL
-        REFERENCES customers(id),
-
-    registration_number TEXT NOT NULL,
-
-    make TEXT,
-    model TEXT
-);
-```
-
-## 5.12 Appointment
-
-```
-CREATE TABLE appointments (
-    id UUID PRIMARY KEY,
-
-    customer_id UUID NOT NULL
-        REFERENCES customers(id),
-
-    vehicle_id UUID NOT NULL
-        REFERENCES vehicles(id),
-
-    dealership_id UUID NOT NULL
-        REFERENCES dealerships(id),
-
-    service_type_id UUID NOT NULL
-        REFERENCES service_types(id),
-
-    start_time TIMESTAMPTZ NOT NULL,
-    end_time TIMESTAMPTZ NOT NULL,
-
-    duration_minutes INTEGER NOT NULL,
-
-    status TEXT NOT NULL DEFAULT 'CONFIRMED',
-
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-
-    CHECK (start_time < end_time)
-);
-```
-
-The appointment stores a snapshot of the agreed duration.
-
-Changes to service configuration must not silently alter existing appointments.
-
-The application must also validate that the selected vehicle belongs to the specified customer and that the service duration matches the stored interval.
-
-## 5.13 Resource Allocation
-
-Represents the reservation of a resource for an appointment.
-
-```
-CREATE TABLE resource_allocations (
-    id UUID PRIMARY KEY,
-
-    appointment_id UUID NOT NULL
-        REFERENCES appointments(id),
-
-    resource_id UUID NOT NULL
-        REFERENCES resources(id),
-
-    time_range TSTZRANGE NOT NULL,
-
-    status TEXT NOT NULL DEFAULT 'ACTIVE',
-
-    CHECK (NOT isempty(time_range)),
-    CHECK (NOT lower_inf(time_range)),
-    CHECK (NOT upper_inf(time_range)),
-    CHECK (lower_inc(time_range)),
-    CHECK (NOT upper_inc(time_range)),
-
-    UNIQUE (appointment_id, resource_id)
-);
-```
-
-Each appointment produces two allocations:
-
-```
-Appointment A
-    |
-    +-- Technician A
-    |      [09:00, 10:00)
-    |
-    +-- ServiceBay 1
-           [09:00, 10:00)
-```
+  Section 6 describes the exclusion constraint that uses it.
 
 ---
 
@@ -814,7 +501,58 @@ Allocations             Allocations
                   HTTP 201
 ```
 
-## 6.4 Resource Eligibility
+## 6.4 Booking Sequence Diagram
+
+The diagram shows the message flow of a successful booking and the conflict path.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant API as REST API
+    participant Orchestrator as Booking Orchestrator
+    participant Engine as Availability Engine
+    participant Manager as Booking Manager
+    participant DB as PostgreSQL
+
+    Client->>API: POST /appointments
+    API->>DB: Check customer, vehicle, dealership, service type
+    DB-->>API: All records exist
+    API->>Orchestrator: Validated booking request
+    Orchestrator->>DB: Read service duration
+    DB-->>Orchestrator: Duration in minutes
+    Orchestrator->>Orchestrator: Derive end time from start time and duration
+    Orchestrator->>Engine: Find available resource pair
+    Engine->>DB: Read schedules, exceptions, existing allocations
+    DB-->>Engine: Candidate rows
+    Engine-->>Orchestrator: Eligible technician and compatible bay
+    alt No candidate pair
+        Orchestrator-->>API: No available resource pair
+        API-->>Client: HTTP 409
+    else Candidate pair found
+        Orchestrator->>Manager: Book with candidate pair
+        Manager->>DB: BEGIN
+        Manager->>DB: INSERT appointment
+        Manager->>DB: INSERT technician allocation
+        Manager->>DB: INSERT bay allocation
+        alt Allocations accepted
+            Manager->>DB: COMMIT
+            DB-->>Manager: Committed
+            Manager-->>Orchestrator: Confirmed appointment
+            Orchestrator-->>API: Appointment and assigned resource ids
+            API-->>Client: HTTP 201
+        else Exclusion constraint violation
+            DB-->>Manager: Overlapping allocation rejected
+            Manager->>DB: ROLLBACK
+            Manager-->>Orchestrator: Conflict, bounded retry with next candidate pair
+            Orchestrator->>Engine: Find another available resource pair
+            Engine-->>Orchestrator: Next candidate pair or none
+            Orchestrator-->>API: Scheduling conflict after bounded retries
+            API-->>Client: HTTP 409
+        end
+    end
+```
+
+## 6.5 Resource Eligibility
 
 Technician eligibility:
 
@@ -831,7 +569,7 @@ ServiceBay eligibility:
 
 Eligibility and availability must remain separate concepts.
 
-## 6.5 Resource Selection
+## 6.6 Resource Selection
 
 The initial implementation uses a First Available strategy.
 
@@ -844,7 +582,7 @@ More advanced strategies can be introduced later:
 - Load Balancing.
 - Scheduling Optimization.
 
-## 6.6 Concurrency and Double Booking Prevention
+## 6.7 Concurrency and Double Booking Prevention
 
 A simple availability check followed by an insert is insufficient.
 
@@ -876,7 +614,7 @@ This guarantees that two active allocations cannot reserve the same resource dur
 
 The database becomes the final authority on resource availability.
 
-## 6.7 Atomic Booking Transaction
+## 6.8 Atomic Booking Transaction
 
 Creating an appointment and allocating both resources must happen in a single transaction.
 
