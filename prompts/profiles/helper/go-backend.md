@@ -62,3 +62,8 @@ the detail in `docs/patterns.md`.
 - Prefer the standard library.
 - Do not add a dependency for a one-line helper.
 - Keep `go.mod` tidy; run `go mod tidy` after import changes.
+
+## Documentation
+
+Keep guideline documents such as AGENTS.md and README.md short and concise. Do not
+pollute them with intermediate, task-local context.
