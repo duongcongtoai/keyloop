@@ -202,9 +202,11 @@ writes.
 - Prefer table-driven tests.
 - Unit tests live next to the package as `_test.go`.
 - Database-backed tests use `db/test.GetDatabaseURL()`, which reads
-  `TEST_DATABASE_URL`.
-- A database test must skip or fail clearly when the URL is unavailable; never
-  silently pass.
+  `DATABASE_URL` verbatim and returns an empty string when it is unset: no
+  command or test carries a default DSN, because the Makefile owns the
+  development one.
+- A database test must fail clearly when the URL is unavailable; never silently
+  pass.
 - Coverage is produced by `make cover`: `make test` writes `cover-basic.out`, and the
   harness writes `cover-harness.out` from the server it manages. That server is
   built with `go build -cover`, so its counters land in a `GOCOVERDIR` directory
@@ -276,11 +278,16 @@ make migrate-up   # apply pending migrations
 make seed         # host-side: migrations plus the development data
 ```
 
-- The database tests under `./db/...` read `TEST_DATABASE_URL`; run them with
-  `TEST_DATABASE_URL=<dsn> RUN=<TestName> make test`.
+- `DATABASE_URL` is the single variable every command and test reads for a
+  Postgres DSN. Nothing in the tree defaults it in code: the Makefile's
+  `DATABASE_URL ?=` line is the one development default, it points at the
+  database `make db-up` starts, and docker-compose sets its own in-network value
+  for the containers.
 
-- `DATABASE_URL` overrides the default
-  `postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable`.
+- Database-backed tests read `DATABASE_URL` through `db/test.GetDatabaseURL()`
+  and fail when it is unset or the database is unreachable; run them with
+  `RUN=<TestName> make test`, which exports the Makefile default. Point the whole
+  suite at another database with `DATABASE_URL=<dsn> make test`.
 - Every new table must be introduced by a numbered migration file. Do not rename
   an existing column, such as `id`, `created_at`, or `status`, without adding a
   new migration that renames it.

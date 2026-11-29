@@ -26,7 +26,7 @@ migrations/           place to store migrations file
 - Check: `make lint`
 - Compile: `go build ./...` (`make build` is blocked by the guardian)
 - Target tests: `RUN=<TestName> make test`; full suite `make test`
-- Integration: `TEST_DATABASE_URL=... make test`
+- Database-backed tests: `DATABASE_URL=<dsn> make test`, or plain `make test` (the Makefile exports `DATABASE_URL`)
 - Never run raw `go test ...`
 
 ## Orchestration rules

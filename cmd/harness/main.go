@@ -9,6 +9,11 @@
 // runs the scenarios against that server without touching any process, which is
 // how a deployed or staging environment is verified.
 //
+// Managed mode must be told which database to start its server against: the
+// resolved -database-url (which defaults to $DATABASE_URL) has to be non-empty,
+// because the command carries no DSN default of its own. External mode needs
+// neither: the server it drives already has a database.
+//
 // Managed mode can additionally instrument the server it builds: -coverprofile
 // compiles it with -cover, points the process at a $GOCOVERDIR inside the
 // temporary directory, and converts the coverage data the server flushes as it
@@ -60,9 +65,6 @@ const (
 
 // Defaults and tuning constants for the run.
 const (
-	// defaultDatabaseURL is the -database-url fallback when neither the flag nor
-	// $DATABASE_URL is set. It matches the Postgres started by `make db-up`.
-	defaultDatabaseURL = "postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable"
 	// defaultReadyTimeout is how long -ready-timeout waits for /health.
 	defaultReadyTimeout = 30 * time.Second
 	// defaultRunTimeout is how long -timeout allows for the whole run.
@@ -113,7 +115,8 @@ type config struct {
 	// serverURL selects the mode: non-empty runs external mode against it, empty
 	// manages a server.
 	serverURL string
-	// databaseURL is the DATABASE_URL handed to a managed server.
+	// databaseURL is the DATABASE_URL handed to a managed server. It is required in
+	// managed mode and may stay empty in external mode.
 	databaseURL string
 	// port is the loopback port for a managed server; 0 picks a free one.
 	port int
@@ -175,9 +178,9 @@ func parseFlags(args []string) (config, error) {
 	fs.StringVar(&cfg.serverURL, "url", envOr("SERVER_URL", ""),
 		"base URL of an already running server; when empty the command builds, starts, "+
 			"and stops its own server")
-	fs.StringVar(&cfg.databaseURL, "database-url", envOr("DATABASE_URL", defaultDatabaseURL),
+	fs.StringVar(&cfg.databaseURL, "database-url", envOr("DATABASE_URL", ""),
 		"managed mode: Postgres connection string handed to the server as DATABASE_URL; "+
-			"it must already be reachable")
+			"it defaults to $DATABASE_URL and must already be reachable")
 	fs.IntVar(&cfg.port, "port", 0,
 		"managed mode: loopback port for the server; 0 picks a free one so concurrent runs do not collide")
 	fs.DurationVar(&cfg.readyTimeout, "ready-timeout", defaultReadyTimeout,
@@ -202,8 +205,11 @@ func parseFlags(args []string) (config, error) {
 	if cfg.timeout <= 0 {
 		return cfg, errors.New("-timeout must be positive")
 	}
+	// Only managed mode needs a database: it is the mode that hands DATABASE_URL to
+	// a server process it starts. External mode runs scenarios against a server that
+	// already has one, so an empty value there is fine.
 	if cfg.serverURL == "" && cfg.databaseURL == "" {
-		return cfg, errors.New("-database-url must not be empty in managed mode")
+		return cfg, errors.New("managed mode needs a database: set DATABASE_URL or pass -database-url")
 	}
 	if cfg.coverprofile != "" && cfg.serverURL != "" {
 		return cfg, errors.New("-coverprofile requires managed mode (do not pass -url)")

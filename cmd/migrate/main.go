@@ -14,14 +14,20 @@ import (
 	"github.com/duongcongtoai/helper/db/migrate"
 )
 
-const defaultDSN = "postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable"
-
+// main runs the requested Goose command against the database named by -dsn, or by
+// DATABASE_URL when the flag is absent.
 func main() {
-	dsn := flag.String("dsn", envOr("DATABASE_URL", defaultDSN), "Postgres DSN")
+	dsn := flag.String("dsn", os.Getenv("DATABASE_URL"), "Postgres DSN (defaults to $DATABASE_URL)")
 	command := flag.String("cmd", "up", "up, down, status, or version")
 	steps := flag.Int("steps", 1, "number of migrations to roll back")
 	timeout := flag.Duration("timeout", 60*time.Second, "operation timeout")
 	flag.Parse()
+
+	// There is no built-in DSN: the Makefile owns the development default, so an
+	// empty value here is a mistake rather than a request for the dev database.
+	if *dsn == "" {
+		fail("DATABASE_URL is not set: export it or pass -dsn")
+	}
 
 	db, err := sql.Open("pgx", *dsn)
 	if err != nil {
@@ -51,13 +57,6 @@ func main() {
 	if err != nil {
 		fail("%v", err)
 	}
-}
-
-func envOr(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
 }
 
 func fail(format string, args ...any) {

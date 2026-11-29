@@ -461,7 +461,9 @@ func firstLine(s string) string {
 // TestParseFlags covers the documented flag set and the mode selection that
 // replaces the old two-entry-point layout: no -url and no SERVER_URL means manage
 // a server, either one means external mode, and -coverprofile is only meaningful
-// in the mode that owns a server process.
+// in the mode that owns a server process. The database URL has no built-in default:
+// it comes from -database-url or $DATABASE_URL, managed mode refuses when both are
+// empty, and external mode accepts an empty value.
 func TestParseFlags(t *testing.T) {
 	tests := []struct {
 		// name describes the invocation.
@@ -478,31 +480,31 @@ func TestParseFlags(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "no URL selects managed mode with defaults",
-			args: nil,
-			want: config{
-				databaseURL:  defaultDatabaseURL,
-				readyTimeout: defaultReadyTimeout,
-				timeout:      defaultRunTimeout,
-			},
+			// There is no built-in DSN, so managed mode without a database is a
+			// configuration error rather than a silent default.
+			name:    "no URL and no database URL fails in managed mode",
+			args:    nil,
+			wantErr: "managed mode needs a database",
 		},
 		{
-			name:   "SERVER_URL selects external mode",
+			// External mode starts no server, so it needs no database: an empty
+			// DATABASE_URL is accepted there.
+			name:   "SERVER_URL selects external mode without a database URL",
 			urlEnv: "http://staging.example:8080",
 			args:   nil,
 			want: config{
 				serverURL:    "http://staging.example:8080",
-				databaseURL:  defaultDatabaseURL,
 				readyTimeout: defaultReadyTimeout,
 				timeout:      defaultRunTimeout,
 			},
 		},
 		{
-			name: "the url flag overrides SERVER_URL",
-			args: []string{"-url", "http://127.0.0.1:9999"},
+			name:  "the url flag overrides SERVER_URL",
+			dbEnv: "postgres://from/env",
+			args:  []string{"-url", "http://127.0.0.1:9999"},
 			want: config{
 				serverURL:    "http://127.0.0.1:9999",
-				databaseURL:  defaultDatabaseURL,
+				databaseURL:  "postgres://from/env",
 				readyTimeout: defaultReadyTimeout,
 				timeout:      defaultRunTimeout,
 			},
@@ -558,25 +560,27 @@ func TestParseFlags(t *testing.T) {
 		{
 			name:    "an empty database URL is rejected in managed mode",
 			args:    []string{"-database-url", ""},
-			wantErr: "-database-url must not be empty in managed mode",
+			wantErr: "managed mode needs a database",
 		},
 		{
 			// Coverage is off unless it is asked for: the build stays uninstrumented
 			// and no GOCOVERDIR is handed to the server.
-			name: "no coverprofile leaves coverage unset",
-			args: []string{"-port", "18080"},
+			name:  "no coverprofile leaves coverage unset",
+			dbEnv: "postgres://from/env",
+			args:  []string{"-port", "18080"},
 			want: config{
-				databaseURL:  defaultDatabaseURL,
+				databaseURL:  "postgres://from/env",
 				port:         18080,
 				readyTimeout: defaultReadyTimeout,
 				timeout:      defaultRunTimeout,
 			},
 		},
 		{
-			name: "the coverprofile flag is parsed in managed mode",
-			args: []string{"-coverprofile", "cover-harness.out"},
+			name:  "the coverprofile flag is parsed in managed mode",
+			dbEnv: "postgres://from/env",
+			args:  []string{"-coverprofile", "cover-harness.out"},
 			want: config{
-				databaseURL:  defaultDatabaseURL,
+				databaseURL:  "postgres://from/env",
 				readyTimeout: defaultReadyTimeout,
 				timeout:      defaultRunTimeout,
 				coverprofile: "cover-harness.out",
@@ -815,10 +819,10 @@ func TestServerEnv(t *testing.T) {
 	}{
 		{
 			name:        "a plain run sets no GOCOVERDIR",
-			databaseURL: defaultDatabaseURL,
+			databaseURL: "postgres://from/env",
 			port:        18080,
 			wantContains: []string{
-				"DATABASE_URL=" + defaultDatabaseURL,
+				"DATABASE_URL=postgres://from/env",
 				"PORT=18080",
 				"LOG_LEVEL=info",
 			},

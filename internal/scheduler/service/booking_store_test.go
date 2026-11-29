@@ -28,15 +28,16 @@ import (
 // exactly those rows when it finishes, so the tests can run again against the
 // same database. They run one at a time.
 
-// openTestStore opens the test database named by TEST_DATABASE_URL (or
-// DATABASE_URL, or the db/test default). It applies the schema migrations and
-// returns the real booking store, plus a connection the test uses to create
-// and remove its own rows. The connection closes when the test ends. If the
-// database is missing, the test fails instead of skipping.
+// openTestStore opens the database named by DATABASE_URL. It applies the schema
+// migrations and returns the real booking store, plus a connection the test uses
+// to create and remove its own rows. The connection closes when the test ends. An
+// unset DATABASE_URL or a missing database fails the test instead of skipping it.
 func openTestStore(t *testing.T) (*model.GormStore, dbprovider.Provider) {
 	t.Helper()
 
 	dsn := dbtest.GetDatabaseURL()
+	require.NotEmpty(t, dsn, "DATABASE_URL is required for database tests (run via `make test`)")
+
 	gormDB, err := gormio.Open(postgres.Open(dsn), &gormio.Config{
 		Logger: dbprovider.NewLogger(zerolog.Nop()),
 	})

@@ -13,7 +13,6 @@ package seed
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -29,28 +28,15 @@ import (
 	gormio "gorm.io/gorm"
 )
 
-// seedTestDatabaseURL resolves the DSN the same way the repository's other
-// database-backed tests describe it: TEST_DATABASE_URL first, then DATABASE_URL
-// (which is what `make test` exports), then the db/test default. A missing
-// database makes the case fail when it opens the connection; it never silently
-// passes.
-func seedTestDatabaseURL() string {
-	if value := os.Getenv("TEST_DATABASE_URL"); value != "" {
-		return value
-	}
-	if value := os.Getenv("DATABASE_URL"); value != "" {
-		return value
-	}
-	return dbtest.GetDatabaseURL()
-}
-
-// openSeedTestDB opens the database named by seedTestDatabaseURL, applies the
+// openSeedTestDB opens the database named by DATABASE_URL, applies the
 // migrations, and returns a provider the cases hand to SeedData plus the handle
-// they count rows with. The pool closes when the test ends.
+// they count rows with. The pool closes when the test ends. An unset DATABASE_URL
+// or a database that cannot be reached fails the case; it is never skipped.
 func openSeedTestDB(t *testing.T) (dbprovider.Provider, *gormio.DB) {
 	t.Helper()
 
-	dsn := seedTestDatabaseURL()
+	dsn := dbtest.GetDatabaseURL()
+	require.NotEmpty(t, dsn, "DATABASE_URL is required for database tests (run via `make test`)")
 
 	gormDB, err := gormio.Open(postgres.Open(dsn), &gormio.Config{
 		Logger: dbprovider.NewLogger(zerolog.Nop()),

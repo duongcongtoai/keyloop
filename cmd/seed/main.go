@@ -2,12 +2,14 @@
 // seed data. It is the only way the master data is created: the API server never
 // seeds on boot.
 //
-// The Postgres DSN comes from DATABASE_URL and defaults to the development
-// database started by `make db-up`.
+// The Postgres DSN must come from DATABASE_URL; there is no default in the
+// binary. `make seed` exports the development value, and any other invocation has
+// to name the database itself.
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -19,9 +21,6 @@ import (
 	gormio "gorm.io/gorm"
 )
 
-// defaultDSN is the development database started by `make db-up`.
-const defaultDSN = "postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable"
-
 // main connects to the database, applies every pending migration, seeds the
 // master data, and reports the outcome on stderr with a non-zero exit code.
 func main() {
@@ -31,13 +30,14 @@ func main() {
 	}
 }
 
-// run performs the whole seeding against the database named by DATABASE_URL.
+// run performs the whole seeding against the database named by DATABASE_URL, and
+// fails when that variable is unset.
 func run(ctx context.Context) error {
 	logger := log.NewLogger("info")
 
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		dsn = defaultDSN
+		return errors.New("DATABASE_URL is required")
 	}
 
 	gormDB, err := gormio.Open(postgres.Open(dsn), &gormio.Config{

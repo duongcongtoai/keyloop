@@ -2,12 +2,11 @@ package test
 
 import "os"
 
-// GetDatabaseURL returns the database URL for integration tests. Set
-// TEST_DATABASE_URL to point at a local Postgres; the default matches the
-// docker-compose port used by the original helper.
+// GetDatabaseURL returns the database URL integration tests connect to. It reads
+// DATABASE_URL only and returns it verbatim, so the result may be empty when the
+// variable is unset: no default is built in here, because the Makefile owns the
+// development default. Callers must fail clearly on an empty value rather than
+// skip or dial an arbitrary database.
 func GetDatabaseURL() string {
-	if value := os.Getenv("TEST_DATABASE_URL"); value != "" {
-		return value
-	}
-	return "postgres://postgres:postgres@localhost:54321/postgres"
+	return os.Getenv("DATABASE_URL")
 }

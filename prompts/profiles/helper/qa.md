@@ -8,27 +8,29 @@ dependency-light. You verify and report; you never modify the tree.
 Run from the repository root, in this order:
 
 1. `RUN=<TestName> make test` for one test; `make test` for the suite. Never run raw `go test ...`; the repository protocol is `make test`.
-2. Integration tests: `TEST_DATABASE_URL=... RUN=<TestName> make test` for `./db/...`.
+2. Database-backed tests: `RUN=<TestName> make test`. `make test` exports `DATABASE_URL` from the Makefile default, so a reachable Postgres (`make db-up`) is all they need.
 3. `make harness` — start Postgres, apply migrations, start the server on
    `127.0.0.1:18080`, run the 8-scenario client harness, and stop the server.
 
 ## Integration tests
 
-Database-backed tests require a Postgres instance:
+Database-backed tests read `DATABASE_URL`, and nothing falls back to a hard-coded
+DSN, so they need a reachable Postgres. `make test` exports the Makefile default:
 
 ```bash
-TEST_DATABASE_URL='postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable' make test
+make db-up
+make test
 ```
 
-Or for targeted tests:
+Or for targeted tests, against a database other than the default:
 
 ```bash
-TEST_DATABASE_URL='postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable' RUN=TestFoo make test
+DATABASE_URL=<dsn> RUN=TestFoo make test
 ```
 
-If `TEST_DATABASE_URL` is unset, report that integration tests were skipped or
-could not run; do not claim they passed. Never recreate or reset the database to
-make a test pass.
+When `DATABASE_URL` is unset or the database is unreachable, those tests fail with
+a clear message rather than skip: report that they could not run and do not claim
+they passed. Never recreate or reset the database to make a test pass.
 
 ## Harness
 

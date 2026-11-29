@@ -8,10 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// devDSN is the development default from docs/patterns.md §11: user, password,
-// port, database, and one query parameter, so a passing test proves every part
-// except the credentials survives.
-const devDSN = "postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable"
+// userPassDSN is the shape of a full development DSN: user, password, port,
+// database, and one query parameter, so a passing test proves every part except
+// the credentials survives. The host and port are arbitrary: no command carries a
+// default connection string any more, so the tests invent one.
+const userPassDSN = "postgres://postgres:postgres@localhost:5432/keyloop?sslmode=disable"
 
 // TestRedactDSN pins the startup log contract: the field still identifies the
 // database, and no credential from the input reaches the output. Every case
@@ -30,8 +31,8 @@ func TestRedactDSN(t *testing.T) {
 	}{
 		{
 			name:        "user and password",
-			databaseURL: devDSN,
-			want:        "postgres://localhost:55432/keyloop?sslmode=disable",
+			databaseURL: userPassDSN,
+			want:        "postgres://localhost:5432/keyloop?sslmode=disable",
 			secret:      "postgres:postgres@",
 		},
 		{
@@ -114,7 +115,7 @@ func TestRedactDSNIsIdempotent(t *testing.T) {
 		// databaseURL is the value read from the environment.
 		databaseURL string
 	}{
-		{name: "user and password", databaseURL: devDSN},
+		{name: "user and password", databaseURL: userPassDSN},
 		{name: "no user info", databaseURL: "postgres://localhost:5432/app"},
 		{name: "keyword string", databaseURL: "host=localhost user=root password=secret"},
 		{name: "empty", databaseURL: ""},

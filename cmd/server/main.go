@@ -24,9 +24,6 @@ import (
 // main starts the Unified Service Scheduler HTTP server.
 func main() {
 	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		databaseURL = "postgres://postgres:postgres@localhost:55432/keyloop?sslmode=disable"
-	}
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -39,6 +36,12 @@ func main() {
 	}
 
 	logger := log.NewLogger(logLevel)
+
+	// There is no built-in DSN: the Makefile and docker-compose own the defaults,
+	// so an unset DATABASE_URL is a mistake the operator has to hear about.
+	if databaseURL == "" {
+		logger.Fatal().Msg("DATABASE_URL is required: export it or run through the Makefile")
+	}
 
 	ctx := context.Background()
 

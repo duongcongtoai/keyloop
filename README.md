@@ -38,8 +38,9 @@ make test
 
 `make build` runs `go build ./...`. `make lint` formats, tidies modules, and vets.
 Tests run through `make test`; use `RUN=<TestName> make test` for a single test. The
-database integration tests under `./db/...` read `TEST_DATABASE_URL`, so run them with
-`TEST_DATABASE_URL=<dsn> RUN=<TestName> make test`.
+database-backed tests read `DATABASE_URL`, which `make test` exports from the Makefile
+default; point them elsewhere with `DATABASE_URL=<dsn> make test`. Nothing in the tree
+falls back to a hard-coded DSN, so an unset `DATABASE_URL` fails the test that needs it.
 
 ### Containerized stack
 
@@ -108,7 +109,10 @@ make migrate-new name=create_appointments  # create the next numbered migration 
 ```
 
 The development database listens on `localhost:55432` and uses database
-`keyloop`. Override with `DB_PORT` or `DATABASE_URL`.
+`keyloop`. `DATABASE_URL` is the only connection-string variable the repository
+reads: the Makefile defaults it, docker-compose sets it for the containers, and
+`cmd/server`, `cmd/seed`, and `cmd/migrate` fail when it is unset instead of
+guessing. Override with `DB_PORT` or `DATABASE_URL`.
 
 ## AI Collaboration Narrative
 
