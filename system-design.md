@@ -774,7 +774,7 @@ PostgreSQL is particularly important because it provides native mechanisms for p
 
 Observability is implemented today through structured logs, Prometheus metrics, and distributed traces.
 
-Distributed tracing is built as §10.4 specifies, from the HTTP request through the booking service to the store. The per-statement SQL spans that section's span model describes are the one level still missing, and `docs/todo.md` tracks them.
+Distributed tracing is built as §10.4 specifies, from the HTTP request through the booking service to the store.
 
 ## 10.1 Logging
 
@@ -835,7 +835,7 @@ These metrics provide insight into:
 - Eligibility-lookup latency for technicians and for service bays.
 - HTTP traffic, handler latency, and how many requests are in flight.
 
-Every metric above is as-built. The `operation` label of the HTTP metrics carries the Huma `OperationID`, and the `keyloop.operation` attribute of the server span in §10.4 carries the same value, so traces and metrics join on it.
+Every metric above is as-built. The `operation` label of the HTTP metrics carries the Huma `OperationID`, and the server span carries the same value as an attribute, so traces and metrics join on it.
 
 ## 10.3 Instrumentation In Code (As Built)
 
@@ -853,85 +853,25 @@ Distributed tracing is built. `tracing.Middleware` starts the server span, the H
 
 ## 10.4 Distributed Tracing
 
-Distributed tracing is implemented for the HTTP layer, the booking service, and the store, and the spans leave the process over OTLP/HTTP; the per-statement SQL spans described below are the one level that remains open and is tracked in `docs/todo.md`.
+Tracing is OpenTelemetry end to end: the service produces spans with the Go SDK and exports them over OTLP/HTTP, so the backend is configuration rather than code. Locally the `make up` stack runs Jaeger, and `OTEL_EXPORTER_OTLP_ENDPOINT` points the same binary at any OTLP-compatible backend in deployment.
 
-The design is OpenTelemetry end to end: the service produces spans through the OpenTelemetry Go SDK and exports them over OTLP/HTTP, so the backend is a configuration choice rather than a code change.
+One HTTP request produces one trace, except `/health` and `/metrics`, which infrastructure polls on a timer and which are filtered out before a span starts.
 
-### Backend
+The trace has three levels: the server span, a span per service operation, and a span per store call, with the last two covering the booking critical path only. 
 
-Locally, tracing targets Jaeger all-in-one, which accepts OTLP/HTTP on port 4318 and serves its own trace UI on port 16686, so one process needs no separate collector. That container is part of the `make up` stack.
+Not spanning a method does not disconnect it: every per-function logger is still built with `tracing.WithTrace`, so a `Debug` line from an unspanned store call carries the `trace_id` of the request that issued it.
 
-In deployment the exporter endpoint comes from `OTEL_EXPORTER_OTLP_ENDPOINT`, so the same binary ships spans to Jaeger, Tempo, or any other OTLP-compatible backend without a rebuild.
+No span is added below the store call either. The cost of a statement is already recorded where it is issued, by the GORM logger's `elapsed` line, which carries the same `trace_id`, so a slow store span is settled by reading the statement lines around it rather than by multiplying spans.
 
-This is why the design names OTLP rather than a vendor: the local and deployed backends differ, the instrumentation does not.
+Sampling is parent-based with a trace-ID ratio, `1.0` locally so a single-request walkthrough never silently disappears, and set per environment through `OTEL_TRACES_SAMPLER_ARG`.
 
-The service identifies itself as `keyloop` through `service.name`, overridable with `OTEL_SERVICE_NAME`.
+The service honours the W3C `traceparent` header, which is what lets a trace continue across a process boundary. Because the sampler is parent-based, a deployed instance belongs behind a trusted proxy: an untrusted caller could otherwise decide what the service records and export into its own trace.
 
-### Span Model
+Every log line written inside a span carries that span's `trace_id` and `span_id`, which is what makes logs, metrics, and traces one story about one request rather than three parallel ones.
 
-One HTTP request produces one trace; `/health` and `/metrics` are the exception, filtered out before a span starts because infrastructure polls them on a timer rather than a user asking for something.
+The failure rule of §10.1 and §10.2 carries over unchanged: an expected domain outcome is not a fault, and only an unclassified failure marks a span as failed, by status and error type rather than by message, because that message can carry a connection string and the log line under the same `trace_id` already holds it.
 
-That trace has four levels: a server span for the request, a span for each service operation on the booking path, a span for each store call on that path, and one span per SQL statement.
-
-The service and store levels cover the booking critical path and nothing else: `Booking.CheckAvailability`, `Booking.CreateAppointment`, and `Booking.CancelAppointment`, plus the four `GormStore` methods they call where latency varies or concurrent bookings contend, `FindEligibleTechnicians`, `FindEligibleServiceBays`, `GormStore.CreateAppointment`, and `GormStore.CancelAppointment`.
-
-A cheap single-row read or a short list is not spanned on purpose, because a span whose duration is always about the same adds noise without adding an answer, and a reader of the code should see a span and conclude the call is worth timing.
-
-Not spanning a method does not disconnect it: every per-function logger is still built with `tracing.WithTrace`, so a `Debug` line from `GormStore.GetCustomer` carries the `trace_id` of the booking that issued it.
-
-The levels nest by carrying the context: a store call is a child of the service operation that issued it, and a statement is a child of the store call.
-
-The granularity is deliberate, because four levels answer the question the latency histogram poses but cannot settle: whether the time went to the request, the business logic, the eligibility query, or one SQL statement.
-
-Service and store span names are the receiver-qualified Go function name, the same string the logger puts in its `func` field, so a span and its log lines are found by the same word.
-
-The server span is named `{method} {route}` instead, and carries the Huma `OperationID` as a span attribute, which is the value the HTTP metrics use in their `operation` label, so traces and metrics join on that value rather than on a name.
-
-The exact span names and the attributes each level carries are in the code rather than in a plan: `tracing/` builds the provider and the server-span middleware, `internal/scheduler/tracing.go` renames and annotates the server span, and the spanned `Booking` methods in `internal/scheduler/service/service.go` and the spanned `GormStore` methods in `internal/scheduler/model/store.go` start their own. `docs/todo.md` covers only the statement-level spans that remain.
-
-### Sampling
-
-Sampling is parent-based with a trace-ID ratio: the root decision is taken once per trace and every child inherits it, so a sampled trace is never half recorded.
-
-The ratio is `1.0` locally, because a single-request walkthrough should never silently disappear, and is set per environment through the standard `OTEL_TRACES_SAMPLER_ARG` variable.
-
-Head sampling keeps cost predictable and constant per request; if tail sampling is ever wanted to retain traces that ended in a fault, it belongs in a collector and does not change this service.
-
-### Propagation
-
-The service installs the W3C `TraceContext` propagator, extracting `traceparent` and `tracestate` on inbound requests.
-
-Any future outbound call, such as the event publisher in §13.4, injects the same context, so a trace continues across a process boundary instead of restarting on the other side.
-
-### Correlation With Logs And Metrics
-
-Every log line written inside a span carries that span's `trace_id` and `span_id`, which is what makes the three signals one story about one request rather than three parallel ones.
-
-The failure rule of §10.1 and §10.2 carries over: an expected domain outcome, a conflict included, is not a fault for the trace either, and it is recorded on the span neither as an error nor as an event.
-
-What such an outcome leaves behind is the span itself, its attributes, its children, and its duration, and the store level and the service level decide it with one exported predicate, `model.IsDomainError`, over the sentinels of `internal/scheduler/model`, so the two cannot disagree about where business ends and a fault begins.
-
-Only an unclassified failure marks a service or store span as failed, and it does so with a fixed status description, `internal error`, plus an `error.type` attribute holding the Go type of the error.
-
-The message is deliberately absent, because an unclassified failure at these levels is a driver error and `db/gorm` documents that pgx echoes the connection string in a parse error.
-
-`docs/patterns.md` §2 forbids that text in an output, and the export to whatever backend `OTEL_EXPORTER_OTLP_ENDPOINT` names would be a second exit for it with no redaction, so the trace is the index and the log is the detail: the span classifies the failure, and the log line the faulting layer wrote carries the message under the same `trace_id`.
-
-### Export And Shutdown
-
-Spans leave the process through a batch span processor with a bounded queue, so an unresponsive backend costs dropped spans rather than stalled requests.
-
-The provider is shut down with a bounded timeout when the server stops, so the last batch is flushed instead of vanishing with the process.
-
-### The No-Collector Guarantee
-
-When `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, `tracing.Setup` builds no exporter and installs no tracer provider, so the process keeps its default non-recording one and never dials a collector.
-
-The consequence is a hard rule: `make test`, `make harness`, `make openapi`, and `go build ./...` must keep passing with no collector running, no network access, and no new `make` target, because tracing must never become a prerequisite of the test flow.
-
-### Dependency Note
-
-Adding the OpenTelemetry modules is the exception to the "do not add a dependency for a one-line helper" rule in `docs/patterns.md` §8: tracing is a cross-cutting concern and the SDK cannot be hand-rolled.
+When `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, nothing is exported and no collector is dialled, so `make test`, `make harness`, and `make openapi` never depend on one.
 
 ## 10.5 Alerts
 
@@ -1146,8 +1086,8 @@ The implementation is divided into incremental stages.
 | 5 | HTTP surface and OpenAPI: the Huma v2 routes in `internal/scheduler/huma.go`, domain sentinels mapped to statuses in `mapError`, and the generated `openapi/openapi.json` produced by `cmd/openapi` |
 | 6 | Observability: the `log`, `metrics`, and `db` packages, the HTTP and scheduler metrics registered in `internal/scheduler/metrics.go` and `internal/scheduler/service/metrics.go`, the GORM SQL logger, and the Prometheus scrape configuration in `monitoring/` |
 | 7 | Acceptance gate and packaging: the eight HTTP scenarios in `internal/harness` driven by `cmd/harness`, explicit seeding through `internal/seed` and `cmd/seed`, merged coverage in `cmd/covermerge`, and the Compose stack in `make up` |
-| 8 | Distributed tracing per §10.4: the `tracing/` package, the `otelhttp` server span renamed and annotated by `internal/scheduler/tracing.go`, the `Booking.<Method>` service spans, the `GormStore.<Method>` store spans, `trace_id` and `span_id` on the per-function logger, and the Jaeger all-in-one service in the `make up` stack; the per-statement `db.query` spans are not built and are tracked in `docs/todo.md` |
+| 8 | Distributed tracing per §10.4: the `tracing/` package, the `otelhttp` server span renamed and annotated by `internal/scheduler/tracing.go`, the `Booking.<Method>` service spans, the `GormStore.<Method>` store spans, `trace_id` and `span_id` on the per-function logger, and the Jaeger all-in-one service in the `make up` stack |
 
-Stages 1 to 7 are in the repository today, and stage 8 is in it apart from the per-statement SQL spans.
+All eight stages are in the repository today.
 
-The trace therefore ends at the store call rather than at the SQL statement, and `docs/todo.md` tracks that missing level.
+The trace ends at the store call by design, and the statement-level detail is the `elapsed` line the GORM logger writes for the statements the store call issued, as §10.4 explains.
