@@ -48,6 +48,13 @@
               "id": "precise",
               "body": {
                 "temperature": 0.1
+              },
+              "settings": {
+                "thinking": {
+                  "type": "adaptive",
+                  "display": "summarized"
+                },
+                "effort": "low"
               }
             }
           ]

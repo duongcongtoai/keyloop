@@ -265,14 +265,12 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 			return false, fmt.Sprintf("failed to decode response: %v", err)
 		}
 
-		fmt.Printf("Available technicians %+v\n", availResp.CandidateTechnicians)
-		fmt.Printf("Available service bays %+v\n", availResp.CandidateServiceBays)
-
 		if !availResp.Available {
 			return false, "expected available = true"
 		}
 
-		return true, "slot available successfully checked"
+		return true, fmt.Sprintf("slot available successfully checked\nAvailable technicians %+v\nAvailable service bays %+v\n", availResp.CandidateTechnicians,
+			availResp.CandidateServiceBays)
 	})
 
 	var createdAppointmentID string
@@ -304,7 +302,12 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 
 		createdAppointmentID = appt.ID.String()
 		berlinTime := appt.StartTime.In(loc)
-		return true, fmt.Sprintf("appointment created successfully with ID %s at %s (UTC) / %s (Berlin)", createdAppointmentID, appt.StartTime.Format(time.RFC3339), berlinTime.Format("2006-01-02 15:04 MST"))
+		return true, fmt.Sprintf("appointment created successfully with ID %s at %s (UTC) / %s (Berlin)"+
+			"\ntechnician id: %s, service bay id: %s\n",
+			createdAppointmentID, appt.StartTime.Format(time.RFC3339),
+			berlinTime.Format("2006-01-02 15:04 MST"),
+			appt.Resources.TechnicianID, appt.Resources.ServiceBayID,
+		)
 	})
 
 	// 5. GET /appointments/{id} and GET /appointments?customerId=...
@@ -351,8 +354,6 @@ func Run(ctx context.Context, baseURL string, client *http.Client) ([]Result, er
 		found := false
 		for _, a := range list {
 			if a.ID.String() == createdAppointmentID {
-				fmt.Printf("Found appointment at dealership %s, service bay %s, with technician %s\n",
-					a.DealershipID, a.Resources.ServiceBayID, a.Resources.TechnicianID)
 				found = true
 				break
 			}

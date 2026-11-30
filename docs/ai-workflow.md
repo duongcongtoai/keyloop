@@ -42,36 +42,6 @@ implementation — no agent grades its own homework.
       └───────────────┘
 ```
 
-## Ad-hoc guardrails (custom vibe-coded opencode plugin, not committed here)
-
-Mechanical rules are enforced by a personal OpenCode plugin (`toai-guardian`)
-that lives in the global config (`~/.config/opencode/plugin/`), deliberately NOT
-vendored into this repo. Prose rules get ignored under pressure, so the plugin
-enforces them at the tool-call boundary — unsafe or lazy commands are blocked
-before they run.
-
-- `dangerous-git` — blocks destructive git subcommands (`reset`, `restore`,
-  `checkout`, `clean`, `stash`), including ones wrapped inside `bash -c` strings,
-  because an agent that panics after a bad edit can silently erase hours of
-  uncommitted work.
-- `golang-test` — intercepts raw `go test` invocations and forces `make test` /
-  `RUN=<TestName> make test`, so there is one canonical test entry point with the
-  right flags and env instead of ad-hoc invocations that silently skip race or DB
-  setup.
-- `godocchecker` — checks that new/changed exported identifiers carry doc comments
-  (structured violation reports), keeping the library's public API documented as it
-  grows.
-- `consecutive-calls` — detects repeated identical tool calls, which usually means
-  an agent is looping on the same failing command instead of reasoning about the
-  failure.
-- `test-effort` — caps self-healing test-fix attempts, forcing escalation to the
-  planner/human instead of endless retries or weakening assertions just to go
-  green.
-
-The setup also enforces an anti-cheating rule: the planner must not patch files
-with `sed`/scripts, and acceptance evidence must come from `make harness` /
-committed tests, never ad-hoc `curl` or throwaway Python.
-
 ## How each agent works
 
 **principle-engineer** — plans, decides simple vs. complex orchestration, and
@@ -105,6 +75,37 @@ Rejected feedback loops back to senior-engineer until approval.
 Prompts come from global roles (`~/.config/opencode/prompts/roles/`) composed with
 repo-local profiles, as described in `## Agent profile` below — so conventions are
 versioned with the repo.
+
+## Ad-hoc guardrails (custom vibe-coded opencode plugin, not committed here)
+
+Mechanical rules are enforced by a personal OpenCode plugin (`toai-guardian`)
+that lives in the global config (`~/.config/opencode/plugin/`), deliberately NOT
+vendored into this repo. Prose rules get ignored under pressure, so the plugin
+enforces them at the tool-call boundary — unsafe or lazy commands are blocked
+before they run.
+
+- `dangerous-git` — blocks destructive git subcommands (`reset`, `restore`,
+  `checkout`, `clean`, `stash`), including ones wrapped inside `bash -c` strings,
+  because an agent that panics after a bad edit can silently erase hours of
+  uncommitted work.
+- `golang-test` — intercepts raw `go test` invocations and forces `make test` /
+  `RUN=<TestName> make test`, so there is one canonical test entry point with the
+  right flags and env instead of ad-hoc invocations that silently skip race or DB
+  setup.
+- `godocchecker` — checks that new/changed exported identifiers carry doc comments
+  (structured violation reports), keeping the library's public API documented as it
+  grows.
+- `consecutive-calls` — detects repeated identical tool calls, which usually means
+  an agent is looping on the same failing command instead of reasoning about the
+  failure.
+- `test-effort` — caps self-healing test-fix attempts, forcing escalation to the
+  planner/human instead of endless retries or weakening assertions just to go
+  green.
+
+The setup also enforces an anti-cheating rule: the planner must not patch files
+with `sed`/scripts, and acceptance evidence must come from `make harness` /
+committed tests, never ad-hoc `curl` or throwaway Python.
+
 
 ## Agent profile
 
